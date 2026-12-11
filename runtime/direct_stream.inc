@@ -132,7 +132,7 @@ static void encoderThread(Direct* d) {
     auto connectServer = [&] {
         if (sock != INVALID_SOCKET || GetTickCount() - lastTry < 1000) return;
         lastTry = GetTickCount();
-        SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); SetHandleInformation((HANDLE)s, HANDLE_FLAG_INHERIT, 0);
         sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons((u_short)(9948 + portShift())); inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
         if (connect(s, (sockaddr*)&a, sizeof a) == 0) { BOOL nd = 1; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (char*)&nd, sizeof nd);
             send(s, d->sbs ? "G" : "D", 1, 0);   // say who we are: a game (G) always wins over the desktop streamer (D)

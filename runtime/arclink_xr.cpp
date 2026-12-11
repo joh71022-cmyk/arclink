@@ -103,8 +103,12 @@ static std::once_flag g_udpOnce;
 static void udpThread() {
     WSADATA w; WSAStartup(MAKEWORD(2, 2), &w);
     SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    SetHandleInformation((HANDLE)s, HANDLE_FLAG_INHERIT, 0);   // programs the game starts must not keep the tracking port after it closes
     sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons((u_short)(9944 + portShift())); inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
-    if (bind(s, (sockaddr*)&a, sizeof a) != 0) { LOG("UDP bind failed (%d) â€” is another ArcLink XR app running?", WSAGetLastError()); return; }
+    for (int tries = 0; bind(s, (sockaddr*)&a, sizeof a) != 0; tries++) {   // port still held by a closing game: keep trying instead of giving up
+        if (tries == 0) LOG("tracking port busy (%d), waiting for it", WSAGetLastError());
+        Sleep(500);
+    }
     LOG("tracking: listening on udp 9944");
     float f[44];
     for (;;) {
@@ -148,7 +152,7 @@ static Track getTrack() {
 
 // ------------------------------------------------------------------ status + game audio to the ArcLink server
 static void udpSend(int port, const void* d, int n) {
-    static SOCKET s = [] { WSADATA w; WSAStartup(MAKEWORD(2, 2), &w); return socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP); }();
+    static SOCKET s = [] { WSADATA w; WSAStartup(MAKEWORD(2, 2), &w); SOCKET k = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP); SetHandleInformation((HANDLE)k, HANDLE_FLAG_INHERIT, 0); return k; }();
     sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons((u_short)port); inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
     sendto(s, (const char*)d, n, 0, (sockaddr*)&a, sizeof a);
 }
