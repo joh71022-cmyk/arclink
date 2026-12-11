@@ -88,6 +88,7 @@ static std::string g_status = "Looking for your PC on Wi-Fi...";
 static std::string g_loadName; static int g_loadStage = 0; static double g_loadSince = 0;   // a game is starting on the PC
 static std::string g_verdict, g_preset = "auto", g_app;
 static bool g_gameActive = false;
+static std::atomic<bool> g_want90{false};   // frame rate setting, readable from the network thread
 static std::atomic<bool> g_peek{false};   // looking at the PC desktop while a game is running
 static float g_mbps = 0, g_fps = 0;
 struct Game { std::string id, name; };
@@ -95,7 +96,7 @@ static std::vector<Game> g_games;
 struct Mod { std::string game, gameName, kind, id, name, desc; bool on; };
 static std::vector<Mod> g_mods;       // from the PC's mod store (mods and mod packs)
 static std::string g_modMsg;
-static const int APP_VERSION = 25; static int g_newApp = 0; static std::string g_appUrl;   // set when the PC has a newer headset app
+static const int APP_VERSION = 26; static int g_newApp = 0; static std::string g_appUrl;   // set when the PC has a newer headset app
 static int g_modPage = 0; static std::string g_storeGame;
 static std::atomic<int> g_uiDirty{1};
 struct Hap { int hand; float amp; float ms; };
@@ -490,6 +491,7 @@ static void netThread() {
         { std::lock_guard<std::mutex> l(g_stMx); g_pcName = name; g_pcIp = ip; g_status = "Connected to " + name; g_uiDirty = 1; }
         g_connected = true; g_peek = false; LOG("connected to %s", ip.c_str());
         sendJson("{\"type\":\"hello\",\"role\":\"client\",\"name\":\"Quest (ArcLink app)\",\"device\":\"vr\",\"ua\":\"ArcLink native\",\"caps\":{\"H264\":\"hw\"},\"udp\":" + std::to_string(g_udpPort.load()) + "}"); sendCrashLog();
+        sendJson(g_want90 ? "{\"type\":\"hz\",\"hz\":90}" : "{\"type\":\"hz\",\"hz\":72}");
         sendJson("{\"type\":\"wantvideo\",\"on\":true}");
         sendJson("{\"type\":\"games\"}");
         g_udpOk = false; g_poseUdp = false; { std::lock_guard<std::mutex> l(g_cMx); g_waitKey = true; }
@@ -519,15 +521,16 @@ static void netThread() {
 }
 
 // ============================================================ settings (saved on the headset)
-struct Settings { int theme = 0, sharpen = 2, screen = 1, hud = 0, clicks = 3, upscale = 1, mic = 1, height = 0, arm = 1, saver = 1, rumble = 2, lead = 2, micClean = 1, vol = 3, steady = 2; };
+struct Settings { int theme = 0, sharpen = 2, screen = 1, hud = 0, clicks = 3, upscale = 1, mic = 1, height = 0, arm = 1, saver = 1, rumble = 2, lead = 2, micClean = 1, vol = 3, steady = 2, smooth90 = 0; };
 static const float STEADY_M[4] = {0.f, 0.02f, 0.045f, 0.09f}, VOL_GAIN[5] = {0.f, 0.35f, 0.65f, 1.f, 1.5f};   // metres of hand shake ignored while clicking   // saver: 0 off, 1 on, 2 max   // height in cm
 static Settings g_set;
-static void loadSettings() { FILE* f = fopen((g_dataDir + "/settings.txt").c_str(), "r"); if (!f) return; if (fscanf(f, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", &g_set.theme, &g_set.sharpen, &g_set.screen, &g_set.hud, &g_set.clicks, &g_set.upscale, &g_set.mic, &g_set.height, &g_set.arm, &g_set.saver, &g_set.rumble, &g_set.lead, &g_set.micClean, &g_set.vol, &g_set.steady) < 5) g_set = Settings(); fclose(f);
-    g_set.vol = std::max(0, std::min(4, g_set.vol)); g_set.steady = std::max(0, std::min(3, g_set.steady)); g_vol = VOL_GAIN[g_set.vol];
+static void loadSettings() { FILE* f = fopen((g_dataDir + "/settings.txt").c_str(), "r"); if (!f) return; if (fscanf(f, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", &g_set.theme, &g_set.sharpen, &g_set.screen, &g_set.hud, &g_set.clicks, &g_set.upscale, &g_set.mic, &g_set.height, &g_set.arm, &g_set.saver, &g_set.rumble, &g_set.lead, &g_set.micClean, &g_set.vol, &g_set.steady, &g_set.smooth90) < 5) g_set = Settings(); fclose(f);
+    g_set.vol = std::max(0, std::min(4, g_set.vol)); g_set.steady = std::max(0, std::min(3, g_set.steady)); g_vol = VOL_GAIN[g_set.vol]; g_want90 = g_set.smooth90 != 0;
     g_set.height = std::max(-100, std::min(100, g_set.height)); g_set.saver = std::max(0, std::min(2, g_set.saver)); g_set.rumble = std::max(0, std::min(3, g_set.rumble)); g_set.lead = std::max(0, std::min(3, g_set.lead)); g_set.arm = std::max(0, std::min(3, g_set.arm));
     g_set.upscale = std::max(0, std::min(3, g_set.upscale));
     g_set.theme = std::max(0, std::min(3, g_set.theme)); g_set.sharpen = std::max(0, std::min(2, g_set.sharpen)); g_set.screen = std::max(0, std::min(2, g_set.screen)); }
-static void saveSettings() { FILE* f = fopen((g_dataDir + "/settings.txt").c_str(), "w"); if (!f) return; fprintf(f, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", g_set.theme, g_set.sharpen, g_set.screen, g_set.hud, g_set.clicks, g_set.upscale, g_set.mic, g_set.height, g_set.arm, g_set.saver, g_set.rumble, g_set.lead, g_set.micClean, g_set.vol, g_set.steady); fclose(f); }
+static void saveSettings() { FILE* f = fopen((g_dataDir + "/settings.txt").c_str(), "w"); if (!f) return; fprintf(f, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", g_set.theme, g_set.sharpen, g_set.screen, g_set.hud, g_set.clicks, g_set.upscale, g_set.mic, g_set.height, g_set.arm, g_set.saver, g_set.rumble, g_set.lead, g_set.micClean, g_set.vol, g_set.steady, g_set.smooth90); fclose(f); }
+static void applyHz();
 static void setFromPc(const std::string& k, int v) { if (k == "up") g_set.upscale = std::max(0, std::min(3, v)); else if (k == "hud") g_set.hud = v ? 1 : 0; saveSettings(); }
 static int micPreset() { return g_set.micClean ? AAUDIO_INPUT_PRESET_VOICE_PERFORMANCE : AAUDIO_INPUT_PRESET_VOICE_COMMUNICATION; }
 struct Theme { const char* name; float sky[3], horizon[3], floor[3], accent[3]; uint32_t ui; };
@@ -788,8 +791,9 @@ static void drawMenu(Canvas& c) {
         text(c, X, 530, g_set.saver == 2 ? "Longest play. Softer picture, no sharpening." : g_set.saver == 1 ? "Headset chip runs cooler. Same picture." : "Full power. Battery drains fastest.", FAINT, 0.75f);
         chips(c, X, 364, g_micState == 1 ? "Mic (press Allow)" : g_micState == 2 ? "Microphone (live)" : "Microphone", "s:mic:", {"Off", "Send my voice to the PC"}, g_set.mic);
         chips(c, X, 576, "Mic sound", "s:micclean:", {"Less echo", "Clear"}, g_set.micClean);
-        text(c, X, 664, "Games hear you by themselves while ArcLink runs.", FAINT, 0.75f);
-        text(c, X, 748, "Settings are saved on the headset.", FAINT, 0.75f);
+        chips(c, X, 660, "Frame rate (next game)", "s:hz:", {"72 Hz", "90 Hz"}, g_set.smooth90);
+        text(c, X, 730, "Games hear you by themselves while ArcLink runs.", FAINT, 0.75f);
+        text(c, X, 764, "Settings are saved on the headset.", FAINT, 0.75f);
     }
 }
 // Loading screen: three steps with live progress, floating over the animated world.
@@ -1003,7 +1007,9 @@ static void drawQuad(GLuint prog, GLenum target, GLuint tex, const M4& mvp, floa
 
 // ============================================================ OpenXR
 #define XRC(x) do { XrResult _r = (x); if (XR_FAILED(_r)) { LOG("%s failed: %d", #x, _r); } } while (0)
+static PFN_xrRequestDisplayRefreshRateFB g_setRate = nullptr;
 static XrInstance g_inst; static XrSystemId g_sys; static XrSession g_sess = XR_NULL_HANDLE; static XrSpace g_space, g_viewSpace, g_localSp = XR_NULL_HANDLE;
+static void applyHz() { g_want90 = g_set.smooth90 != 0; if (g_setRate && g_sess) g_setRate(g_sess, g_set.smooth90 ? 90.f : 72.f); }
 static bool g_running = false, g_focused = false;
 struct Eye { XrSwapchain sc; int w, h; std::vector<XrSwapchainImageOpenGLESKHR> imgs; GLuint fbo, depth; };
 static Eye g_eyes[2];
@@ -1071,9 +1077,9 @@ static void initSessionObjects() {
         glGenFramebuffers(1, &E.fbo); glGenRenderbuffers(1, &E.depth); glBindRenderbuffer(GL_RENDERBUFFER, E.depth); glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, E.w, E.h);
         LOG("eye %d: %dx%d", e, E.w, E.h);
     }
-    // 72 Hz is what the PC encodes at; ask for it so frames line up.
+    // The screen runs at the same rate the PC renders and encodes at, so frames line up.
     PFN_xrRequestDisplayRefreshRateFB setRate = nullptr; xrGetInstanceProcAddr(g_inst, "xrRequestDisplayRefreshRateFB", (PFN_xrVoidFunction*)&setRate);
-    if (setRate) setRate(g_sess, 72.f);
+    g_setRate = setRate; applyHz();
     xrGetInstanceProcAddr(g_inst, "xrPerfSettingsSetPerformanceLevelEXT", (PFN_xrVoidFunction*)&g_perf);
     applyPower();
 }
@@ -1170,9 +1176,11 @@ static void doButton(const std::string& id) {
         else if (k == "micclean") { g_set.micClean = v ? 1 : 0; if (g_mic) { AAudioStream_requestStop(g_mic); AAudioStream_close(g_mic); g_mic = nullptr; } g_micNext = 0; }
         else if (k == "lead") g_set.lead = std::max(0, std::min(3, v));
         else if (k == "vol") { g_set.vol = std::max(0, std::min(4, v)); g_vol = VOL_GAIN[g_set.vol]; }
+        else if (k == "hz") { g_set.smooth90 = v ? 1 : 0; applyHz(); }
         else if (k == "steady") g_set.steady = std::max(0, std::min(3, v));
         else if (k == "rumble") g_set.rumble = std::max(0, std::min(3, v));
         else if (k == "hud") g_set.hud = v; else if (k == "clicks") g_set.clicks = v; else if (k == "up") g_set.upscale = v; else if (k == "mic") { g_set.mic = v; g_micAsked = false; g_micNext = 0; }
+        if (k == "hz") sendJson(g_set.smooth90 ? "{\"type\":\"hz\",\"hz\":90}" : "{\"type\":\"hz\",\"hz\":72}");
         saveSettings();
     }
     else if (id == "peek") { g_peek = !g_peek; sendJson(std::string("{\"type\":\"peek\",\"on\":") + (g_peek ? "true}" : "false}")); g_menuOpen = false; }

@@ -230,7 +230,7 @@ static const uint32_t EYE_H = (uint32_t)envInt("ARCLINK_EYE_H", (int)EYE_H_DEF()
 // Render a little wider than the headset shows so head turns during the stream delay never reveal black edges.
 static const float OVERSCAN = envInt("ARCLINK_OVERSCAN_PCT", 108) / 100.f;
 static std::atomic<bool> g_quitRequested{false};
-static const int HZ = envInt("ARCLINK_HZ", 72);
+static const int HZ = envInt("ARCLINK_HZ", readCfgInt("hz", 72) == 90 ? 90 : 72);   // frame rate chosen in the headset
 
 template <class T> static T* H(uint64_t h) { return (T*)(uintptr_t)h; }
 #define HV(x) ((uint64_t)(uintptr_t)(x))

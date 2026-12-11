@@ -213,10 +213,11 @@ function learnRes(app) {
   resLearn[k] = resLearn._last = Math.min(next, resManual >= 0 ? 9 : 3); try { fs.writeFileSync(resFile(), JSON.stringify(resLearn)); } catch {}
   console.log(`  Picture size for ${app}: ${RES[next].join('x')} per eye next time (game ran ${mid} fps, slowest ${low})`);
 }
+let hz = (() => { try { return JSON.parse(fs.readFileSync(path.join(CFG_DIR, 'quality.json'), 'utf8')).hz === 90 ? 90 : 72; } catch { return 72; } })();   // frame rate chosen in the headset
 function writeQualityFile() {
   const Q = { ...QUALITY[quality] };
   if (quality === 'auto' || resManual >= 0) { const r = RES[resLevel(resFor)]; Q.eyeW = r[0]; Q.eyeH = r[1]; }
-  try { fs.mkdirSync(CFG_DIR, { recursive: true }); fs.writeFileSync(path.join(CFG_DIR, 'quality.json'), JSON.stringify({ preset: quality, eyeW: Q.eyeW, eyeH: Q.eyeH, qvs: Q.qvs, lowPower: Q.lowPower, scale: Q.scale, bitrate: Math.round(vBitrate) })); } catch {}
+  try { fs.mkdirSync(CFG_DIR, { recursive: true }); fs.writeFileSync(path.join(CFG_DIR, 'quality.json'), JSON.stringify({ preset: quality, hz, eyeW: Q.eyeW, eyeH: Q.eyeH, qvs: Q.qvs, lowPower: Q.lowPower, scale: Q.scale, bitrate: Math.round(vBitrate) })); } catch {}
 }
 function sendEncoderSettings() { const Q = QUALITY[quality]; encoderCmd(Buffer.from([0x53, Q.qvs, Q.lowPower, Q.scale])); }
 function setQuality(q) {
@@ -787,6 +788,7 @@ function handleConn(ws, ip) {
       if (m.type === 'wheel' && encoder && encoder.kind === 'D') { const b = Buffer.alloc(3); b.write('W'); b.writeInt16LE(Math.max(-1200, Math.min(1200, Math.round(m.d))), 1); encoderCmd(b); return; }
       if (m.type === 'quality') { setQuality(m.preset); return; }
       if (m.type === 'charstep') { const k = String(m.key); if (k === 'reset') setCharacter({}); else if (Object.hasOwn(CHAR_STEP, k)) setCharacter({ ...character, [k]: character[k] + (m.dir > 0 ? 1 : -1) * CHAR_STEP[k] }); return; }
+      if (m.type === 'hz') { const v = m.hz === 90 ? 90 : 72; if (v !== hz) { hz = v; writeQualityFile(); console.log('  Frame rate for the next game: ' + hz + ' Hz'); } return; }
       if (m.type === 'peek') { setPeek(m.on); return; }
       if (m.type === 'quitgame') { setPeek(false); quitGame('headset'); return; }
       if (m.type === 'games') { send(ws, { type: 'games', games: steamGames().filter(g => g.vr).map(({ id, name }) => ({ id, name })), xr }); return; }
