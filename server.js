@@ -346,10 +346,11 @@ const MIC_EXE = path.join(__dirname, 'runtime', 'arclink_mic.exe');
 let muted = null;
 function syncMute() {
   if (PSHIFT) return;   // test copy
-  const want = xr.active && [...clients.values()].some(c => c.ws && c.ws.isNative);
+  // Any time the headset app is playing the PC's sound (desktop too), or you hear everything twice.
+  const want = [...clients.values()].some(c => c.ws && c.ws.isNative && c.wantVideo);
   if (want === muted) return; muted = want;
   require("child_process").execFile(MIC_EXE, [want ? '--mute' : '--unmute'], { windowsHide: true }, () => {});
-  if (want) console.log('  Laptop speakers muted while you play');
+  if (want) console.log('  Laptop speakers muted while the headset has the sound');
 }
 setInterval(syncMute, 1000);   // the first run also un-mutes after a crash
 function setXr(active, app) {
@@ -432,12 +433,20 @@ const vStats = { sent: 0, skipped: 0, lag: 0, lagLast: 0, lagMax: 0 };
 setInterval(() => { if (vStats.sent || vStats.skipped) console.log(`  Stream: ${vStats.sent} frames sent, ${vStats.skipped} skipped, worst Wi-Fi backlog ${vStats.lag.toFixed(0)} ms, ${(vBitrate/1e6).toFixed(0)} Mbps`); vStats.sent = vStats.skipped = vStats.lag = 0; }, 5000);
 // Desktop streamer (runtime/arclink_desktop.exe): runs while someone is watching and no game is streaming.
 let desk = null;
+let peek = false, gameSock = null;   // peek: the headset is looking at the PC desktop while a game keeps running
+function setPeek(on) {
+  on = !!on && !!encoder && (xr.active || encoder.kind === 'G');
+  if (on === peek) return; peek = on; stopDesktop();
+  if (!on && gameSock) { if (encoder && encoder !== gameSock) { const d = encoder; encoder = gameSock; d.destroy(); } else encoder = gameSock; gameSock = null; for (const c of clients.values()) c.waitKey = true; setBitrate(vBitrate); sendEncoderSettings(); encoderCmd('K'); }
+  ensureDesktop(); console.log(on ? '  Headset is viewing the desktop during the game' : '  Headset is back in the game');
+}
 function ensureDesktop() {
-  const want = !xr.active && [...clients.values()].some(c => c.wantVideo);
+  const want = (!xr.active || peek) && [...clients.values()].some(c => c.wantVideo);
   if (want && !desk) {
     const exe = path.join(__dirname, 'runtime', 'arclink_desktop.exe');
     if (!fs.existsSync(exe)) return;
-    try { desk = spawn(exe, [String(process.pid)], { cwd: path.dirname(exe), stdio: 'ignore', windowsHide: true }); }
+    try { desk = spawn(exe, peek ? [String(process.pid), 'noaudio'] : [String(process.pid)], {   // during a game the game already sends sound
+       cwd: path.dirname(exe), stdio: 'ignore', windowsHide: true }); }
     catch (e) { console.log('  Could not start desktop streaming:', e.code); desk = null; setTimeout(ensureDesktop, 2000); return; }
     desk.on('error', e => { console.log('  Desktop streamer error:', e.code); desk = null; });
     desk.on('exit', () => { desk = null; });
@@ -522,22 +531,25 @@ net.createServer(sock => {
   sock.on('data', d => {
     if (!kind) {   // first byte: 'G' = game (ArcLink XR), 'D' = desktop streamer. A game always wins.
       kind = String.fromCharCode(d[0]); d = d.subarray(1);
-      if (kind === 'D' && (xr.active || (encoder && encoder.kind === 'G'))) {   // a desktop streamer still alive during a game: it competes for the GPU encoder, so end it
+      if (kind === 'D' && !peek && (xr.active || (encoder && encoder.kind === 'G'))) {   // a desktop streamer still alive during a game: it competes for the GPU encoder, so end it
         sock.rejected = true; sock.destroy(); stopDesktop(); exec('taskkill /f /im arclink_desktop.exe', () => {}); return; }
-      if (encoder && encoder !== sock) encoder.destroy();
+      if (kind === 'D' && peek && encoder && encoder.kind === 'G') gameSock = encoder;   // keep the game connected
+      else if (encoder && encoder !== sock) encoder.destroy();
+      if (kind === 'G') { peek = false; gameSock = null; }
       sock.kind = kind; encoder = sock; console.log(`  Direct video: ${kind === 'G' ? 'game' : 'desktop'} encoder connected`);
       for (const c of clients.values()) c.waitKey = true; setTimeout(() => encoderCmd('K'), 50);
       if (kind === 'G') { setLoading(lastLoad || 'Game', 1); setTimeout(() => setLoading('', 0), 2500); }
       setBitrate(vBitrate); sendEncoderSettings();
       if (!d.length) return;
     }
-    if (encoder !== sock) return;
+    if (encoder !== sock && gameSock !== sock) return;
     buf = buf.length ? Buffer.concat([buf, d]) : d;
     while (buf.length >= 16) {
       const len = buf.readUInt32LE(0); if (buf.length < 16 + len) break;
       const key = buf[4] & 1, out = Buffer.allocUnsafe(10 + len);
       out[0] = 0x56; out[1] = buf[4]; relayed++; buf.copy(out, 2, 8, 12); buf.copy(out, 6, 12, 16); buf.copy(out, 10, 16, 16 + len);
       buf = buf.subarray(16 + len);
+      if (encoder !== sock) continue;   // desktop is being shown: read the game's frames and drop them
       // How far behind is each headset, in milliseconds of video still waiting to go over Wi-Fi?
       const now = Date.now(); let worst = 0;
       for (const c of clients.values()) {
@@ -559,7 +571,7 @@ net.createServer(sock => {
       }
     }
   });
-  sock.on('close', () => { if (encoder !== sock) return; encoder = null; console.log('  Direct video: encoder gone'); });
+  sock.on('close', () => { if (gameSock === sock) { gameSock = null; setPeek(false); return; } if (encoder !== sock) return; encoder = null; if (kind === 'G') peek = false; console.log('  Direct video: encoder gone'); });
   sock.on('error', () => {});
 }).on('error', e => console.log('  direct video port busy:', e.code)).listen(9948 + PSHIFT, '127.0.0.1');
 
@@ -775,7 +787,8 @@ function handleConn(ws, ip) {
       if (m.type === 'wheel' && encoder && encoder.kind === 'D') { const b = Buffer.alloc(3); b.write('W'); b.writeInt16LE(Math.max(-1200, Math.min(1200, Math.round(m.d))), 1); encoderCmd(b); return; }
       if (m.type === 'quality') { setQuality(m.preset); return; }
       if (m.type === 'charstep') { const k = String(m.key); if (k === 'reset') setCharacter({}); else if (Object.hasOwn(CHAR_STEP, k)) setCharacter({ ...character, [k]: character[k] + (m.dir > 0 ? 1 : -1) * CHAR_STEP[k] }); return; }
-      if (m.type === 'quitgame') { quitGame('headset'); return; }
+      if (m.type === 'peek') { setPeek(m.on); return; }
+      if (m.type === 'quitgame') { setPeek(false); quitGame('headset'); return; }
       if (m.type === 'games') { send(ws, { type: 'games', games: steamGames().filter(g => g.vr).map(({ id, name }) => ({ id, name })), xr }); return; }
       if (m.type === 'mods' && ws.isNative) { sendMods(ws, !!m.refresh); return; }
       if (m.type === 'modaction' && ws.isNative) { modAction(ws, m); return; }

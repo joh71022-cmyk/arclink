@@ -87,7 +87,7 @@ int main(int argc, char** argv) {
 
     Direct* d = startDirect(dev, W, H, false);
     if (!d) return 1;
-    g_audioRun = true; std::thread(audioThread, false).detach();
+    if (!(argc > 2 && !strcmp(argv[2], "noaudio"))) { g_audioRun = true; std::thread(audioThread, false).detach(); }   // noaudio: shown during a game, which sends its own sound
     LOG("desktop %ux%u streaming", W, H);
 
     IDXGIOutputDuplication* dup = nullptr; DWORD lastNew = GetTickCount(); bool haveFrame = false;

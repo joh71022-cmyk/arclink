@@ -88,13 +88,14 @@ static std::string g_status = "Looking for your PC on Wi-Fi...";
 static std::string g_loadName; static int g_loadStage = 0; static double g_loadSince = 0;   // a game is starting on the PC
 static std::string g_verdict, g_preset = "auto", g_app;
 static bool g_gameActive = false;
+static std::atomic<bool> g_peek{false};   // looking at the PC desktop while a game is running
 static float g_mbps = 0, g_fps = 0;
 struct Game { std::string id, name; };
 static std::vector<Game> g_games;
 struct Mod { std::string game, gameName, kind, id, name, desc; bool on; };
 static std::vector<Mod> g_mods;       // from the PC's mod store (mods and mod packs)
 static std::string g_modMsg;
-static const int APP_VERSION = 24; static int g_newApp = 0; static std::string g_appUrl;   // set when the PC has a newer headset app
+static const int APP_VERSION = 25; static int g_newApp = 0; static std::string g_appUrl;   // set when the PC has a newer headset app
 static int g_modPage = 0; static std::string g_storeGame;
 static std::atomic<int> g_uiDirty{1};
 struct Hap { int hand; float amp; float ms; };
@@ -153,6 +154,7 @@ static size_t g_aR = 0, g_aW = 0; static bool g_aStarted = false;
 static AAudioStream* g_aStream = nullptr; static int g_aRate = 0;
 struct Sfx { float f0, f1, dur, vol, t, ph; };   // one soft synth note: glides f0 -> f1 over dur seconds; t < 0 = not started yet
 static std::vector<Sfx> g_sfx;
+static std::atomic<float> g_vol{1.f};   // headset volume setting
 static aaudio_data_callback_result_t audioCb(AAudioStream*, void*, void* data, int32_t frames) {
     int16_t* o = (int16_t*)data; std::lock_guard<std::mutex> l(g_aMx); size_t L = g_aRing.size();
     // Wi-Fi delivers sound in bursts. Never cut to silence in one sample (that is the crackle): fade out on a gap, fade back in,
@@ -168,7 +170,8 @@ static aaudio_data_callback_result_t audioCb(AAudioStream*, void*, void* data, i
             if (!repeat) { last[0] = g_aRing[g_aR]; last[1] = g_aRing[(g_aR + 1) % L]; g_aR = (g_aR + 2) % L; }
             gain = std::min(1.f, gain + 1.f / 240);
         } else gain = std::max(0.f, gain - 1.f / 240);
-        o[i * 2] = (int16_t)(last[0] * gain); o[i * 2 + 1] = (int16_t)(last[1] * gain);
+        const float vg = gain * g_vol;
+        o[i * 2] = (int16_t)std::max(-32768.f, std::min(32767.f, last[0] * vg)); o[i * 2 + 1] = (int16_t)std::max(-32768.f, std::min(32767.f, last[1] * vg));
     }
     if (!g_sfx.empty()) {
         float dt = 1.f / (g_aRate > 0 ? g_aRate : 48000);
@@ -392,7 +395,7 @@ static void handleJson(const std::string& s) {
         size_t at = type == "welcome" ? s.find("\"xr\":") : 0; if (at == std::string::npos) at = 0;
         if (type == "welcome") { double av = 0; jNum(s, "appv", av); jStr(s, "appurl", g_appUrl); g_newApp = av > APP_VERSION ? (int)av : 0; }
         std::string pc; if (type == "welcome" && jStr(s, "pc", pc) && !pc.empty()) g_pcName = pc;
-        std::string sub = s.substr(at); bool a = false; jBool(sub, "active", a); g_gameActive = a; jStr(sub, "app", g_app);
+        std::string sub = s.substr(at); bool a = false; jBool(sub, "active", a); g_gameActive = a; if (!a) g_peek = false; jStr(sub, "app", g_app);
         g_uiDirty = 1;
     } else if (type == "vstat") {
         std::string v; if (jStr(s, "headline", v)) g_verdict = v; jStr(s, "preset", g_preset);
@@ -485,7 +488,7 @@ static void netThread() {
         { FILE* f = fopen((g_dataDir + "/last_pc.txt").c_str(), "w"); if (f) { fputs(ip.c_str(), f); fclose(f); } lastIp = ip; }
         { std::lock_guard<std::mutex> l(g_sendMx); g_sock = s; }
         { std::lock_guard<std::mutex> l(g_stMx); g_pcName = name; g_pcIp = ip; g_status = "Connected to " + name; g_uiDirty = 1; }
-        g_connected = true; LOG("connected to %s", ip.c_str());
+        g_connected = true; g_peek = false; LOG("connected to %s", ip.c_str());
         sendJson("{\"type\":\"hello\",\"role\":\"client\",\"name\":\"Quest (ArcLink app)\",\"device\":\"vr\",\"ua\":\"ArcLink native\",\"caps\":{\"H264\":\"hw\"},\"udp\":" + std::to_string(g_udpPort.load()) + "}"); sendCrashLog();
         sendJson("{\"type\":\"wantvideo\",\"on\":true}");
         sendJson("{\"type\":\"games\"}");
@@ -516,13 +519,15 @@ static void netThread() {
 }
 
 // ============================================================ settings (saved on the headset)
-struct Settings { int theme = 0, sharpen = 2, screen = 1, hud = 0, clicks = 3, upscale = 1, mic = 1, height = 0, arm = 1, saver = 1, rumble = 2, lead = 2, micClean = 1; };   // saver: 0 off, 1 on, 2 max   // height in cm
+struct Settings { int theme = 0, sharpen = 2, screen = 1, hud = 0, clicks = 3, upscale = 1, mic = 1, height = 0, arm = 1, saver = 1, rumble = 2, lead = 2, micClean = 1, vol = 3, steady = 2; };
+static const float STEADY_M[4] = {0.f, 0.02f, 0.045f, 0.09f}, VOL_GAIN[5] = {0.f, 0.35f, 0.65f, 1.f, 1.5f};   // metres of hand shake ignored while clicking   // saver: 0 off, 1 on, 2 max   // height in cm
 static Settings g_set;
-static void loadSettings() { FILE* f = fopen((g_dataDir + "/settings.txt").c_str(), "r"); if (!f) return; if (fscanf(f, "%d %d %d %d %d %d %d %d %d %d %d %d %d", &g_set.theme, &g_set.sharpen, &g_set.screen, &g_set.hud, &g_set.clicks, &g_set.upscale, &g_set.mic, &g_set.height, &g_set.arm, &g_set.saver, &g_set.rumble, &g_set.lead, &g_set.micClean) < 5) g_set = Settings(); fclose(f);
+static void loadSettings() { FILE* f = fopen((g_dataDir + "/settings.txt").c_str(), "r"); if (!f) return; if (fscanf(f, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", &g_set.theme, &g_set.sharpen, &g_set.screen, &g_set.hud, &g_set.clicks, &g_set.upscale, &g_set.mic, &g_set.height, &g_set.arm, &g_set.saver, &g_set.rumble, &g_set.lead, &g_set.micClean, &g_set.vol, &g_set.steady) < 5) g_set = Settings(); fclose(f);
+    g_set.vol = std::max(0, std::min(4, g_set.vol)); g_set.steady = std::max(0, std::min(3, g_set.steady)); g_vol = VOL_GAIN[g_set.vol];
     g_set.height = std::max(-100, std::min(100, g_set.height)); g_set.saver = std::max(0, std::min(2, g_set.saver)); g_set.rumble = std::max(0, std::min(3, g_set.rumble)); g_set.lead = std::max(0, std::min(3, g_set.lead)); g_set.arm = std::max(0, std::min(3, g_set.arm));
     g_set.upscale = std::max(0, std::min(3, g_set.upscale));
     g_set.theme = std::max(0, std::min(3, g_set.theme)); g_set.sharpen = std::max(0, std::min(2, g_set.sharpen)); g_set.screen = std::max(0, std::min(2, g_set.screen)); }
-static void saveSettings() { FILE* f = fopen((g_dataDir + "/settings.txt").c_str(), "w"); if (!f) return; fprintf(f, "%d %d %d %d %d %d %d %d %d %d %d %d %d\n", g_set.theme, g_set.sharpen, g_set.screen, g_set.hud, g_set.clicks, g_set.upscale, g_set.mic, g_set.height, g_set.arm, g_set.saver, g_set.rumble, g_set.lead, g_set.micClean); fclose(f); }
+static void saveSettings() { FILE* f = fopen((g_dataDir + "/settings.txt").c_str(), "w"); if (!f) return; fprintf(f, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", g_set.theme, g_set.sharpen, g_set.screen, g_set.hud, g_set.clicks, g_set.upscale, g_set.mic, g_set.height, g_set.arm, g_set.saver, g_set.rumble, g_set.lead, g_set.micClean, g_set.vol, g_set.steady); fclose(f); }
 static void setFromPc(const std::string& k, int v) { if (k == "up") g_set.upscale = std::max(0, std::min(3, v)); else if (k == "hud") g_set.hud = v ? 1 : 0; saveSettings(); }
 static int micPreset() { return g_set.micClean ? AAUDIO_INPUT_PRESET_VOICE_PERFORMANCE : AAUDIO_INPUT_PRESET_VOICE_COMMUNICATION; }
 struct Theme { const char* name; float sky[3], horizon[3], floor[3], accent[3]; uint32_t ui; };
@@ -664,6 +669,7 @@ static void drawMenu(Canvas& c) {
         btn(c, X + 32, 206, bw, 62, "resume", "Resume", false, 0x40FFFFFF);
         btn(c, X + 32 + bw + 20, 206, bw, 62, "recenter", "Recenter", false, 0x40FFFFFF);
         btn(c, X + 32 + 2 * (bw + 20), 206, bw, 62, "quit", g_gameActive ? "Quit game" : "Exit app", false, rgba(190, 50, 70, 200));
+        if (g_gameActive) btn(c, R - 330, 52, 298, 54, "peek", g_peek ? "Back to game" : "See PC desktop", g_peek, 0x40FFFFFF, 0.8f);
         text(c, X, 318, "Picture quality", SOFT, 0.95f);
         int qw = (W - 4 * 12) / 5;
         for (int i = 0; i < 5; i++) btn(c, X + i * (qw + 12), 360, qw, 64, std::string("q:") + PRESETS[i][0], PRESETS[i][1], g_preset == PRESETS[i][0], 0x26FFFFFF, 0.8f);
@@ -704,10 +710,8 @@ static void drawMenu(Canvas& c) {
         chips(c, X, 334, "Upscaling", "s:up:", {"Off", "Sharp", "Extra sharp", "Cartoon games"}, g_set.upscale);
         chips(c, X, 418, "Screen size", "s:screen:", {"Small", "Medium", "Huge"}, g_set.screen);
         chips(c, X, 502, "Stats overlay", "s:hud:", {"Off", "On"}, g_set.hud);
-        fillRR(c, X, 590, W, 140, 22, 0x14FFFFFF);
-        text(c, X + 24, 610, "Lagging? Choose Smooth.", SOFT, 0.8f);
-        text(c, X + 24, 646, "Text hard to read? Choose Sharp text, or turn Upscaling up.", SOFT, 0.8f);
-        text(c, X + 24, 684, "The stream changes straight away. Sharper game pictures start with the next game.", FAINT, 0.72f);
+        chips(c, X, 586, "Volume", "s:vol:", {"Off", "Low", "Medium", "Normal", "Loud"}, g_set.vol);
+        chips(c, X, 670, "Click steadiness", "s:steady:", {"Off", "Low", "Normal", "High"}, g_set.steady);
     } else if (g_tab == 3) {
         text(c, X, 44, "Body and position", WHITE, 1.3f);
         btn(c, X, 112, 380, 84, "recenter", "Recenter now", true, 0x26FFFFFF, 1.0f);
@@ -1165,10 +1169,13 @@ static void doButton(const std::string& id) {
         else if (k == "saver") { g_set.saver = std::max(0, std::min(2, v)); applyPower(); }
         else if (k == "micclean") { g_set.micClean = v ? 1 : 0; if (g_mic) { AAudioStream_requestStop(g_mic); AAudioStream_close(g_mic); g_mic = nullptr; } g_micNext = 0; }
         else if (k == "lead") g_set.lead = std::max(0, std::min(3, v));
+        else if (k == "vol") { g_set.vol = std::max(0, std::min(4, v)); g_vol = VOL_GAIN[g_set.vol]; }
+        else if (k == "steady") g_set.steady = std::max(0, std::min(3, v));
         else if (k == "rumble") g_set.rumble = std::max(0, std::min(3, v));
         else if (k == "hud") g_set.hud = v; else if (k == "clicks") g_set.clicks = v; else if (k == "up") g_set.upscale = v; else if (k == "mic") { g_set.mic = v; g_micAsked = false; g_micNext = 0; }
         saveSettings();
     }
+    else if (id == "peek") { g_peek = !g_peek; sendJson(std::string("{\"type\":\"peek\",\"on\":") + (g_peek ? "true}" : "false}")); g_menuOpen = false; }
     else if (id.rfind("g:", 0) == 0) { sendJson("{\"type\":\"launch\",\"id\":\"" + jEsc(id.substr(2)) + "\"}"); g_menuOpen = false; std::lock_guard<std::mutex> l(g_stMx); g_status = "Starting game on your PC..."; }
     g_uiDirty = 1;
 }
@@ -1257,6 +1264,10 @@ static void frame() {
         if (hv != g_hover) { g_hover = hv; g_barDirty = 1; if (!hv.empty()) feedback(FB_HOVER); }
         if (aimOk && hitQuad(ro, rd, g_screenPos, g_screenRot, sw, sh, u, v, t)) {
             hitT = t; int b = (trigDown ? 1 : 0) | (sq[1] > 0.6f ? 2 : 0);
+            // Hands shake: hold the pointer still while a button is down, until you clearly mean to drag. Otherwise clicks turn into drags.
+            static float pu = 0, pv = 0; static bool drag = false;
+            if (b && !g_lastMouseB) { pu = u; pv = v; drag = false; }
+            if (b && !drag) { if (hypotf((u - pu) * sw, (v - pv) * sh) > STEADY_M[g_set.steady]) drag = true; else { u = pu; v = pv; } }
             if (now - g_lastMouse > 1 / 60.0 || b != g_lastMouseB) {
                 char m[96]; snprintf(m, sizeof m, "{\"type\":\"mouse\",\"x\":%.4f,\"y\":%.4f,\"b\":%d}", u, v, b); sendJson(m); g_lastMouse = now; g_lastMouseB = b;
                 if (fabsf(stick[1].y) > 0.3f) { snprintf(m, sizeof m, "{\"type\":\"wheel\",\"d\":%d}", (int)(-stick[1].y * 60)); sendJson(m); }
@@ -1272,7 +1283,7 @@ static void frame() {
         V3 shoulder = add(H, {0, -0.2f, 0});
         k += snprintf(m + k, sizeof m - k, "{\"type\":\"pose\",\"h\":{\"p\":[%.4f,%.4f,%.4f],\"q\":[%.5f,%.5f,%.5f,%.5f]},\"fov\":[%.4f,%.4f,%.4f,%.4f],\"ipd\":%.4f,\"ui\":%d,\"c\":{",
             H.x, H.y, H.z, HQ.x, HQ.y, HQ.z, HQ.w,
-            tanf(f.angleLeft), tanf(f.angleRight), tanf(f.angleUp), tanf(f.angleDown), ipd, g_menuOpen ? 1 : 0);
+            tanf(f.angleLeft), tanf(f.angleRight), tanf(f.angleUp), tanf(f.angleDown), ipd, g_menuOpen || g_peek ? 1 : 0);   // the game ignores the controllers while you use the menu or the desktop
         bool first = true;
         for (int h = 0; h < 2; h++) {
             if (!(grip[h].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) continue;
