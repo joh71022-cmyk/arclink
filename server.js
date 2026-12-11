@@ -209,8 +209,8 @@ function learnRes(app) {
   if (resManual >= 0 || quality !== 'auto' || fpsSamples.length < 30) { fpsSamples.length = 0; return; }
   const s = fpsSamples.slice(10).sort((a, b) => a - b); fpsSamples.length = 0;
   const low = s[Math.floor(s.length * 0.1)], mid = s[Math.floor(s.length / 2)], k = gameKey(app), cur = resLevel(app);
-  const next = low >= 68 ? Math.min(RES.length - 1, cur + 1) : mid < 66 ? Math.max(0, cur - 1) : cur;
-  resLearn[k] = resLearn._last = next; try { fs.writeFileSync(resFile(), JSON.stringify(resLearn)); } catch {}
+  const next = low >= 68 && vBitrate >= QUALITY.auto.start * 0.9 ? Math.min(3, cur + 1) : mid < 66 ? Math.max(0, cur - 1) : cur;
+  resLearn[k] = resLearn._last = Math.min(next, resManual >= 0 ? 9 : 3); try { fs.writeFileSync(resFile(), JSON.stringify(resLearn)); } catch {}
   console.log(`  Picture size for ${app}: ${RES[next].join('x')} per eye next time (game ran ${mid} fps, slowest ${low})`);
 }
 function writeQualityFile() {
@@ -348,6 +348,7 @@ setInterval(syncMute, 1000);   // the first run also un-mutes after a crash
 function setXr(active, app) {
   if (!active && xr.active) learnRes(xr.app);
   if (active && !xr.active) { resFor = app; setTimeout(startGpuSampler, 4000); vBitrate = QUALITY[quality].start; chokeAt = 0; writeQualityFile(); }
+  if (!active) { vBitrate = QUALITY[quality].start; writeQualityFile(); }   // the next game starts at the preset's rate, not at whatever this one ended on
   if (!active) setTimeout(keepOpenComposite, 3000);
   xr = { active, app };
   try { os.setPriority(active ? os.constants.priority.PRIORITY_HIGH : os.constants.priority.PRIORITY_NORMAL); } catch {}   // relay keeps up while a game is running
@@ -500,7 +501,10 @@ function autoSetup() {
 // Probe (frame 0) until the headset says UDP gets through; until then video stays on the TCP link.
 setInterval(() => { for (const c of clients.values()) if (c.udpPort && !c.udp) { const h = Buffer.alloc(8); h.writeUInt16LE(1, 6); vudp.send(h, c.udpPort, c.ip); } }, 500);
 function encoderCmd(b) { if (encoder && !encoder.destroyed) encoder.write(b); }
-function setBitrate(br) {
+// The Intel encoder restarts (a ~0.2 s hitch and dropped frames) for every real bitrate change, so automatic changes are rare:
+// never below 75% of the preset's start, and at most one every 30 s. Dashboard and preset changes apply at once.
+function setBitrate(br, auto) {
+  if (auto) { const floor = QUALITY[quality].start * 0.75; br = Math.max(br, floor); if (Date.now() - lastBitrateChange < 30000 || Math.abs(br - vBitrate) / vBitrate < 0.15) return; }
   vBitrate = Math.max(VMIN, Math.min(vMaxNow, Math.round(br))); lastBitrateChange = Date.now(); writeQualityFile();
   const b = Buffer.alloc(5); b.write('B'); b.writeUInt32LE(vBitrate, 1); encoderCmd(b);
 }
@@ -538,10 +542,10 @@ net.createServer(sock => {
       }
       vStats.lag = Math.max(vStats.lag, worst); vStats.lagMax = Math.max(vStats.lagMax, worst);
       if ([...clients.values()].some(c => c.wantVideo && c.waitKey) && now - lastKeyReq > 1000) { encoderCmd('K'); lastKeyReq = now; }
-      if (manualMbps) {} else if (worst > 70) { slowSince = now; if (now - lastBitrateChange > 1200) { chokeAt = vBitrate; chokeTime = now; setBitrate(vBitrate * 0.7); } }
+      if (manualMbps) {} else if (worst > 70) { slowSince = now; if (now - lastBitrateChange > 1200) { chokeAt = vBitrate; chokeTime = now; setBitrate(vBitrate * 0.7, true); } }
       else if (now - slowSince > 4000 && now - lastBitrateChange > 3000 && vBitrate < vMaxNow) {
         const cap = chokeAt && now - chokeTime < 90000 ? chokeAt * 0.8 : vMaxNow;   // after 90 s calm, try higher again
-        if (vBitrate * 1.08 <= cap) setBitrate(vBitrate * 1.08);
+        if (vBitrate * 1.25 <= cap) setBitrate(vBitrate * 1.25, true);
       }
     }
   });
@@ -770,7 +774,7 @@ function handleConn(ws, ip) {
         return; }
       if (m.type === 'launch') { const g = steamGames().find(x => x.id === String(m.id)); if (g) launchGame(g); return; }
       if (m.type === 'needkey') { const c = clients.get(id); if (c) c.waitKey = true; if (Date.now() - (lastKeyAsk || 0) > 300) { lastKeyAsk = Date.now(); encoderCmd('K'); }
-        if (c && c.udp && !manualMbps && Date.now() - lossAt > 1500) { lossAt = slowSince = Date.now(); chokeAt = vBitrate; chokeTime = lossAt; vStats.lost = (vStats.lost || 0) + 1; setBitrate(vBitrate * 0.88); }   // lost Wi-Fi packets: ease off
+        if (c && c.udp && !manualMbps && Date.now() - lossAt > 1500) { lossAt = slowSince = Date.now(); chokeAt = vBitrate; chokeTime = lossAt; vStats.lost = (vStats.lost || 0) + 1; setBitrate(vBitrate * 0.88, true); }   // lost Wi-Fi packets: ease off
         return; }
       if (m.type === 'udpok') { const c = clients.get(id); if (c && c.udpPort) { c.udp = true; c.waitKey = true; encoderCmd('K'); console.log('  Video to ' + c.name + ' now over UDP'); } return; }
       if (m.type === 'ping') { send(ws, { type: 'pong', t: m.t }); return; }

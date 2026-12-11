@@ -71,6 +71,7 @@ function createStore({ cfgDir, games, fetchBytes = download, defaultCatalog = 'h
           const t = j.games[id] || (j.games[id] = { name: e.name });
           for (const k of ['mods', 'packs', 'repos']) if (Array.isArray(e[k])) t[k] = (t[k] || []).concat(e[k]);
           if (e.bepinex && !t.bepinex) t.bepinex = e.bepinex;
+          if (e.melonloader && !t.melonloader) t.melonloader = e.melonloader;
         }
       } catch {}
     }
@@ -149,8 +150,40 @@ function createStore({ cfgDir, games, fetchBytes = download, defaultCatalog = 'h
       }
     });
   }
+  // MelonLoader (what current Gorilla Tag mods use): the loader goes beside the game's exe, mods go in Mods/.
+  const SKIP = /^(manifest\.json|readme(\.md)?|icon\.png|license(\.(md|txt))?|changelog(\.md)?)$/i;
+  async function installMelon(g, entry, rec) {
+    if (fs.existsSync(path.join(g.dir, 'MelonLoader'))) return;
+    if (!entry.melonloader) throw new Error('This game needs MelonLoader and the catalog has no download for it');
+    await extract(await verified(entry.melonloader), (out, files) => {
+      for (const f of files) {
+        if (SKIP.test(f)) continue;
+        const to = path.join(g.dir, f); if (fs.existsSync(to)) continue;
+        fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(path.join(out, f), to); rec.loader.push(f);
+      }
+    });
+  }
+  async function installMelonMod(g, entry, rec, m) {
+    const data = await verified(m);
+    await installMelon(g, entry, rec);
+    const files = [];
+    try {
+      await extract(data, (out, list) => {
+        for (const f of list) {
+          if (SKIP.test(f)) continue;
+          const rel = f.includes(path.sep) ? f : path.join('Mods', f);   // a loose file at the top of the zip is a mod: Mods/
+          const to = path.join(g.dir, rel);
+          if (fs.existsSync(to)) throw new Error(rel + ' already exists and was not made by ArcLink');
+          fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(path.join(out, f), to); files.push(rel);
+        }
+        if (!files.some(f => /\.dll$/i.test(f))) throw new Error('The zip has no DLL in it');
+      });
+    } catch (e) { removeFiles(g.dir, files); throw e; }
+    rec.mods[m.id] = { name: m.name, files };
+  }
   async function installOne(g, entry, rec, m) {
     if (rec.mods[m.id]) return;
+    if (m.install === 'melonloader-mod') return installMelonMod(g, entry, rec, m);
     if (m.install !== 'bepinex-plugin') throw new Error(`${m.name}: install type "${m.install}" is not supported yet`);
     const data = await verified(m);
     await installLoader(g, entry, rec);
@@ -197,7 +230,7 @@ function createStore({ cfgDir, games, fetchBytes = download, defaultCatalog = 'h
         } else throw new Error('Unknown action');
       } finally {
         if (!Object.keys(rec.mods).length) {   // last mod gone: take our BepInEx out too, unless other plugins now rely on it
-          let others = []; try { others = walk(path.join(g.dir, 'BepInEx', 'plugins')); } catch {}
+          let others = []; try { others = walk(path.join(g.dir, 'BepInEx', 'plugins')); } catch {} try { others = others.concat(walk(path.join(g.dir, 'Mods'))); } catch {}
           if (!others.length) { removeFiles(g.dir, rec.loader); rec.loader = []; }
         }
         if (Object.keys(rec.mods).length || rec.loader.length) db[g.id] = rec; else delete db[g.id];
