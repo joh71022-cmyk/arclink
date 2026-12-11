@@ -94,7 +94,7 @@ static std::vector<Game> g_games;
 struct Mod { std::string game, gameName, kind, id, name, desc; bool on; };
 static std::vector<Mod> g_mods;       // from the PC's mod store (mods and mod packs)
 static std::string g_modMsg;
-static const int APP_VERSION = 20; static int g_newApp = 0; static std::string g_appUrl;   // set when the PC has a newer headset app
+static const int APP_VERSION = 21; static int g_newApp = 0; static std::string g_appUrl;   // set when the PC has a newer headset app
 static int g_modPage = 0; static std::string g_storeGame;
 static std::atomic<int> g_uiDirty{1};
 struct Hap { int hand; float amp; float ms; };
@@ -143,9 +143,20 @@ struct Sfx { float f0, f1, dur, vol, t, ph; };   // one soft synth note: glides 
 static std::vector<Sfx> g_sfx;
 static aaudio_data_callback_result_t audioCb(AAudioStream*, void*, void* data, int32_t frames) {
     int16_t* o = (int16_t*)data; std::lock_guard<std::mutex> l(g_aMx); size_t L = g_aRing.size();
-    for (int i = 0; i < frames * 2; i++) {
-        if (!g_aStarted || g_aR == g_aW) { o[i] = 0; if (g_aR == g_aW) g_aStarted = false; continue; }
-        o[i] = g_aRing[g_aR]; g_aR = (g_aR + 1) % L;
+    // Wi-Fi delivers sound in bursts. Never cut to silence in one sample (that is the crackle): fade out on a gap, fade back in,
+    // and keep the buffer near its target by dropping or repeating one sample in 200 instead of jumping.
+    static float gain = 0; static int16_t last[2] = {0, 0}; static int tick = 0;
+    const size_t target = (size_t)(g_aRate > 0 ? g_aRate : 48000) * 6 / 100;   // 60 ms
+    for (int i = 0; i < frames; i++) {
+        size_t fill = ((g_aW - g_aR + L) % L) / 2;
+        if (g_aStarted && fill == 0) g_aStarted = false;
+        if (g_aStarted) {
+            bool repeat = false;
+            if (++tick >= 200) { tick = 0; if (fill > target * 3 / 2 && fill > 2) g_aR = (g_aR + 2) % L; else if (fill < target / 2) repeat = true; }
+            if (!repeat) { last[0] = g_aRing[g_aR]; last[1] = g_aRing[(g_aR + 1) % L]; g_aR = (g_aR + 2) % L; }
+            gain = std::min(1.f, gain + 1.f / 240);
+        } else gain = std::max(0.f, gain - 1.f / 240);
+        o[i * 2] = (int16_t)(last[0] * gain); o[i * 2 + 1] = (int16_t)(last[1] * gain);
     }
     if (!g_sfx.empty()) {
         float dt = 1.f / (g_aRate > 0 ? g_aRate : 48000);
@@ -185,8 +196,8 @@ static void audioPacket(const uint8_t* p, size_t n) {   // [u32 rate][int16 ster
     std::lock_guard<std::mutex> l(g_aMx); size_t L = g_aRing.size();
     for (size_t i = 0; i < cnt; i++) { g_aRing[g_aW] = s[i]; g_aW = (g_aW + 1) % L; }
     size_t fill = (g_aW - g_aR + L) % L;
-    if (fill > rate * 2 / 10) g_aR = (g_aW - (rate * 2 * 4 / 100) / 2 * 2 + L) % L;   // >100 ms behind: jump to 40 ms (no audio delay build-up)
-    if (fill > rate * 2 * 3 / 100) g_aStarted = true;
+    if (fill > rate * 2 / 4) g_aR = (g_aW - (rate * 2 * 6 / 100) / 2 * 2 + L) % L;   // over 250 ms behind (a long stall): jump back to 60 ms
+    if (!g_aStarted && fill >= rate * 2 * 6 / 100) g_aStarted = true;   // start (or restart after a gap) with 60 ms in hand
 }
 
 // ============================================================ microphone (headset voice -> PC)
@@ -239,7 +250,7 @@ static void micTick(bool want, double now) {   // called every frame; does real 
 // ============================================================ video decode
 static std::mutex g_cMx;   // codec + reader
 static AMediaCodec* g_codec = nullptr; static AImageReader* g_reader = nullptr;
-static int g_vw = 0, g_vh = 0; static bool g_waitKey = true;
+static int g_vw = 0, g_vh = 0; static bool g_waitKey = true; static std::atomic<double> g_lastOut{0}, g_lastIn{0};
 static std::mutex g_metaMx; static std::map<int64_t, std::vector<float>> g_meta;   // pts(us) -> render pose
 static std::atomic<bool> g_vSbs{false};
 static std::atomic<double> g_lastVideo{0};
@@ -274,18 +285,24 @@ static void videoPacket(const uint8_t* p, size_t n) {   // [0x56][flags][u16 w][
     // otherwise crowd out the new ones and the game would show as a flat window instead of all around you.
     static uint32_t lastNum = 0; bool restarted = num + 100 < lastNum; lastNum = num;
     if (restarted) { std::lock_guard<std::mutex> m(g_metaMx); g_meta.clear(); LOG("new video stream"); }
-    if (restarted || w != g_vw || h != g_vh || !g_codec) { if (!createCodec(w, h)) return; }
+    // A decoder that has been fed for a while without giving a single picture back is stuck (seen after a game's map load or an
+    // encoder restart). Start a fresh one on the next keyframe instead of freezing until the app is reopened.
+    bool stuck = g_codec && key && g_lastIn - g_lastOut > 0.6 && nowSec() - g_lastOut > 0.6;
+    if (stuck) LOG("decoder gave no picture for %.1f s - starting a new one", nowSec() - g_lastOut.load());
+    if (restarted || stuck || w != g_vw || h != g_vh || !g_codec) { if (!createCodec(w, h)) return; g_lastOut = nowSec(); }
     if (g_waitKey && !key) return;
     ssize_t idx = AMediaCodec_dequeueInputBuffer(g_codec, 3000);
-    if (idx < 0) { g_waitKey = true; sendJson("{\"type\":\"needkey\"}"); return; }   // decoder is behind: skip to next keyframe
+    if (idx < 0) {
+        if (idx != AMEDIACODEC_INFO_TRY_AGAIN_LATER) { LOG("decoder error %zd - starting a new one", idx); destroyCodec(); }   // broken decoder: rebuilt on the next frame
+        g_waitKey = true; sendJson("{\"type\":\"needkey\"}"); return; }   // decoder is behind: skip to next keyframe
     g_waitKey = false;
     size_t cap; uint8_t* buf = AMediaCodec_getInputBuffer(g_codec, idx, &cap);
     size_t len = n - off; if (len > cap) len = cap; memcpy(buf, p + off, len);
     int64_t pts = (int64_t)num * 13889;
     if (meta) { std::lock_guard<std::mutex> m(g_metaMx); std::vector<float> v(15); memcpy(v.data(), p + 10, 60); g_meta[pts] = v; while (g_meta.size() > 40) g_meta.erase(g_meta.begin()); }
     { std::lock_guard<std::mutex> m(g_decMx); g_decIn[pts] = nowSec(); while (g_decIn.size() > 60) g_decIn.erase(g_decIn.begin()); }
-    AMediaCodec_queueInputBuffer(g_codec, idx, 0, len, pts, 0);
-    g_lastVideo = nowSec();
+    if (AMediaCodec_queueInputBuffer(g_codec, idx, 0, len, pts, 0) != AMEDIA_OK) { LOG("decoder rejected a frame - starting a new one"); destroyCodec(); g_waitKey = true; sendJson("{\"type\":\"needkey\"}"); return; }
+    g_lastIn = nowSec(); g_lastVideo = nowSec();
 }
 // Video over UDP (see server.js): pieces of each frame are put back together here.
 static std::atomic<int> g_udpPort{0}; static std::atomic<bool> g_udpOk{false}, g_poseUdp{false}; static int g_udpSock = -1; static sockaddr_in g_poseTo{};
@@ -341,7 +358,7 @@ static void outputThread() {   // hand decoded frames to the image reader as soo
         bool did = false;
         { std::lock_guard<std::mutex> l(g_cMx);
           if (g_codec) { AMediaCodecBufferInfo info; ssize_t o = AMediaCodec_dequeueOutputBuffer(g_codec, &info, 2000);
-            if (o >= 0) { AMediaCodec_releaseOutputBuffer(g_codec, o, true); did = true;
+            if (o >= 0) { AMediaCodec_releaseOutputBuffer(g_codec, o, true); did = true; g_lastOut = nowSec();
                 std::lock_guard<std::mutex> m(g_decMx); auto it = g_decIn.find(info.presentationTimeUs);
                 if (it != g_decIn.end()) { g_decMs = g_decMs * 0.9f + (float)(nowSec() - it->second) * 100.f; g_decIn.erase(g_decIn.begin(), ++it); } } } }
         if (!did) usleep(1000);

@@ -522,7 +522,8 @@ net.createServer(sock => {
   sock.on('data', d => {
     if (!kind) {   // first byte: 'G' = game (ArcLink XR), 'D' = desktop streamer. A game always wins.
       kind = String.fromCharCode(d[0]); d = d.subarray(1);
-      if (kind === 'D' && (xr.active || (encoder && encoder.kind === 'G'))) { sock.destroy(); return; }
+      if (kind === 'D' && (xr.active || (encoder && encoder.kind === 'G'))) {   // a desktop streamer still alive during a game: it competes for the GPU encoder, so end it
+        sock.rejected = true; sock.destroy(); stopDesktop(); exec('taskkill /f /im arclink_desktop.exe', () => {}); return; }
       if (encoder && encoder !== sock) encoder.destroy();
       sock.kind = kind; encoder = sock; console.log(`  Direct video: ${kind === 'G' ? 'game' : 'desktop'} encoder connected`);
       for (const c of clients.values()) c.waitKey = true; setTimeout(() => encoderCmd('K'), 50);
@@ -558,7 +559,7 @@ net.createServer(sock => {
       }
     }
   });
-  sock.on('close', () => { if (encoder === sock) encoder = null; console.log('  Direct video: encoder gone'); });
+  sock.on('close', () => { if (encoder !== sock) return; encoder = null; console.log('  Direct video: encoder gone'); });
   sock.on('error', () => {});
 }).on('error', e => console.log('  direct video port busy:', e.code)).listen(9948 + PSHIFT, '127.0.0.1');
 
