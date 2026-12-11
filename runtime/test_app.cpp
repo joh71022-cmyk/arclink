@@ -15,6 +15,7 @@
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "ws2_32.lib")
 
+static int portShift() { const char* e = getenv("ARCLINK_PORT_SHIFT"); return e ? atoi(e) : 0; }   // tests run beside the real ArcLink
 static PFN_xrGetInstanceProcAddr gipa;
 static XrInstance inst = XR_NULL_HANDLE;
 static int fails = 0;
@@ -25,7 +26,7 @@ template <class T> T fn(const char* n) { PFN_xrVoidFunction f = nullptr; gipa(in
 int main() {
     // Fake headset tracking: head at 1.7 m looking forward, right controller trigger held.
     WSADATA w; WSAStartup(MAKEWORD(2, 2), &w);
-    SOCKET us = socket(AF_INET, SOCK_DGRAM, 0); sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(9944); inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
+    SOCKET us = socket(AF_INET, SOCK_DGRAM, 0); sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons((u_short)(9944 + portShift())); inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
     float pkt[44] = {0, 1.7f, 0, 0, 0, 0, 1, -1.0f, 0.9f, 0.9f, -1.1f, 0.064f,
                      -0.2f, 1.2f, -0.3f, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1,
                      0.2f, 1.2f, -0.3f, 0, 0, 0, 1, 1.0f, 0, 0.5f, 0, 1, 0, 0, 0, 1};

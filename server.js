@@ -1,3 +1,5 @@
+if (!process.env.NO_OPEN) { try { if (require('./update').apply(__dirname)) {   // an update was waiting: run the new version instead of this file
+  require('child_process').spawnSync(process.execPath, [__filename], { stdio: 'inherit', cwd: __dirname }); process.exit(0); } } catch (e) { console.log('  Update skipped: ' + e.message); } }
 // ArcLink server â€” HTTPS + WebSocket signaling for PC -> headset streaming.
 const https = require('https');
 const http = require('http');
@@ -8,8 +10,10 @@ const { exec, spawn } = require('child_process');
 const { WebSocketServer } = require('ws');
 const dgram = require('dgram');
 const udp = dgram.createSocket('udp4');
+const Update = require('./update'), APP_VERSION = Update.version(__dirname);
+if (!process.env.NO_OPEN) { const look = () => Update.check(__dirname).then(v => { if (v) console.log(`  Update v${v} downloaded: it installs the next time ArcLink starts`); }).catch(e => console.log('  Update check: ' + e.message)); setTimeout(look, 15000); setInterval(look, 6 * 3600e3); }
 const PSHIFT = +process.env.ARCLINK_PORT_SHIFT || 0;   // tests run a second copy beside the real one
-const XR_PORT = 9944; // ArcLink XR runtime listens here for tracking
+const XR_PORT = 9944 + PSHIFT; // ArcLink XR runtime listens here for tracking
 const selfsigned = require('selfsigned');
 
 const PORT = Number(process.env.PORT) || 8443;
@@ -184,22 +188,22 @@ let vBitrate = 50e6;   // current stream bitrate target (bits/s)
 // Popular streamers run 100-200 Mbps; bitrate is the biggest quality lever. Wi-Fi decides how much we can really use:
 // the relay measures each headset's backlog and backs off by itself, so high ceilings are safe.
 const QUALITY = {   // eyeW/eyeH: game render size per eye (incl. timewarp margin) · qvs: encoder quality 0-100 · lowPower: Intel VDEnc
-  perf:  { name: 'Smooth',     eyeW: 928,  eyeH: 1008, qvs: 20,  lowPower: 1, scale: 100, start: 30e6, max: 50e6 },
-  bal:   { name: 'Balanced',   eyeW: 1024, eyeH: 1104, qvs: 30,  lowPower: 1, scale: 100, start: 30e6, max: 50e6 },
-  auto:  { name: 'Auto',       eyeW: 1024, eyeH: 1104, qvs: 30,  lowPower: 1, scale: 100, start: 35e6, max: 90e6 },   // smoothness first: smaller frames arrive sooner
-  qual:  { name: 'Sharp text', eyeW: 1216, eyeH: 1312, qvs: 40,  lowPower: 1, scale: 100, start: 35e6, max: 60e6 },   // more pixels, same fast encoder
-  ultra: { name: 'Ultra',    eyeW: 1280, eyeH: 1376, qvs: 100, lowPower: 0, scale: 100, start: 90e6, max: 150e6 },
+  perf:  { name: 'Smooth',     eyeW: 1216, eyeH: 1312, qvs: 30,  lowPower: 1, scale: 100, start: 45e6, max: 80e6 },
+  bal:   { name: 'Balanced',   eyeW: 1440, eyeH: 1536, qvs: 40,  lowPower: 1, scale: 100, start: 60e6, max: 100e6 },
+  auto:  { name: 'Auto',       eyeW: 1440, eyeH: 1536, qvs: 40,  lowPower: 1, scale: 100, start: 60e6, max: 120e6 },
+  qual:  { name: 'Sharp text', eyeW: 1664, eyeH: 1776, qvs: 50,  lowPower: 1, scale: 100, start: 80e6, max: 130e6 },
+  ultra: { name: 'Ultra',    eyeW: 1872, eyeH: 2000, qvs: 60, lowPower: 1, scale: 100, start: 100e6, max: 150e6 },   // encoder measured: 4064x2176 at 72 fps in low-power mode
 };
 let quality = 'auto';
 const CFG_DIR = path.join(process.env.LOCALAPPDATA || os.homedir(), 'ArcLink');
 // Auto picks the game's render size by learning what this PC can hold at 72 fps: one step up after a smooth session,
 // one step down after a slow one, remembered per game. More pixels drawn is the only real cure for a blurry picture.
-const RES = [[864, 928], [1024, 1104], [1216, 1312], [1440, 1536], [1664, 1776]];
+const RES = [[864, 928], [1024, 1104], [1216, 1312], [1440, 1536], [1664, 1776], [1872, 2000]];
 const resFile = () => path.join(CFG_DIR, 'resolution.json');
 let resLearn = {}; try { resLearn = JSON.parse(fs.readFileSync(resFile(), 'utf8')); } catch {}
 let resManual = -1, resFor = '';   // resManual: size locked from the dashboard (-1 = learn)
 const gameKey = name => String(name || '').replace(/^OpenComposite_/, '').toLowerCase();
-function resLevel(name) { if (resManual >= 0) return resManual; const v = resLearn[gameKey(name)]; return Number.isInteger(v) ? v : resLearn._last ?? 1; }
+function resLevel(name) { if (resManual >= 0) return resManual; const v = resLearn[gameKey(name)]; return Number.isInteger(v) ? v : 3; }   // a new game starts at 1440x1536; a slow session steps it down
 const fpsSamples = [];
 function learnRes(app) {
   if (resManual >= 0 || quality !== 'auto' || fpsSamples.length < 30) { fpsSamples.length = 0; return; }
@@ -330,6 +334,17 @@ status.on('message', b => {
 status.on('error', e => console.log('  status port busy:', e.code));
 status.bind(9945 + PSHIFT, '127.0.0.1');
 setInterval(() => { if (xr.active && Date.now() - xrLast > 4000) setXr(false, ''); }, 1000); // game crashed or closed
+// The laptop speakers would play the game a moment before the headset does, which sounds like an echo: mute them meanwhile.
+const MIC_EXE = path.join(__dirname, 'runtime', 'arclink_mic.exe');
+let muted = null;
+function syncMute() {
+  if (PSHIFT) return;   // test copy
+  const want = xr.active && [...clients.values()].some(c => c.ws && c.ws.isNative);
+  if (want === muted) return; muted = want;
+  require("child_process").execFile(MIC_EXE, [want ? '--mute' : '--unmute'], { windowsHide: true }, () => {});
+  if (want) console.log('  Laptop speakers muted while you play');
+}
+setInterval(syncMute, 1000);   // the first run also un-mutes after a crash
 function setXr(active, app) {
   if (!active && xr.active) learnRes(xr.app);
   if (active && !xr.active) { resFor = app; setTimeout(startGpuSampler, 4000); vBitrate = QUALITY[quality].start; chokeAt = 0; writeQualityFile(); }
@@ -428,25 +443,40 @@ setInterval(() => { broadcastVstat(); relayed = 0; vStats.lagLast = vStats.lagMa
 // Packet: [u32 frame][u16 piece][u16 pieces][up to 1400 bytes of the frame]. The headset asks for a keyframe when a frame is incomplete.
 const vudp = dgram.createSocket('udp4'); vudp.on('error', () => {});
 vudp.bind(0, () => { try { vudp.setSendBufferSize(4 << 20); } catch {} });
+// Tracking from the Quest app comes back on the same link. A lost packet costs one pose instead of freezing your hands.
+vudp.on('message', (b, r) => {
+  for (const [id, c] of clients) if (c.udpPort === r.port && c.ip === r.address) {
+    let m; try { m = JSON.parse(b.toString()); } catch { return; }
+    if (m.type !== 'pose') return;
+    if (!c.poseUdp) { c.poseUdp = true; send(c.ws, { type: 'poseok' }); console.log('  Tracking from ' + c.name + ' now over UDP'); }
+    onPose(id, c, m); return;
+  }
+});
+function onPose(id, c, m) {   // the first headset that's sending tracking drives the game; late packets are dropped
+  if (m.n) { if (c.poseN && m.n <= c.poseN && c.poseN - m.n < 1000) return; c.poseN = m.n; }
+  if (!poseDriver || !clients.has(poseDriver) || Date.now() - poseDriverAt > 1000) poseDriver = id;
+  if (poseDriver === id) { poseDriverAt = Date.now(); if (m.h) forwardPose(m); }
+}
 let vSeq = 0;
 const FEC_G = 6;   // one repair packet per 6 data packets: any single lost packet in a group is rebuilt on the headset, no keyframe needed
-let paceTimer = null, paceT = 0, paceCredit = 0;
+// Windows timers tick only ~66 times a second, so pacing uses setImmediate: it spins for the few ms a frame takes to leave.
+let pacing = false, paceT = 0n, paceCredit = 0;
 function paceDrain() {
-  paceTimer = null;
   const now = process.hrtime.bigint(), dt = Number(now - paceT) / 1e6; paceT = now;
-  paceCredit = Math.min(paceCredit + dt * Math.max(vBitrate * 2.2, 80e6) / 8000, 60000);   // bytes allowed to leave since last tick (cap: 60 KB burst)
+  paceCredit = Math.min(paceCredit + dt * Math.max(vBitrate * 4, 300e6) / 8000, 48000);   // bytes allowed to leave (bursts of at most 48 KB)
   let left = 0;
   for (const c of clients.values()) {
     const q = c.paceQ; if (!q || !q.length) continue;
     if (!c.udp) { q.length = 0; continue; }
-    while (q.length && paceCredit > 0) { const pk = q.shift(); paceCredit -= pk.length; vudp.send(pk, c.udpPort, c.ip); }
+    let k = 0; while (k < q.length && paceCredit > 0) { paceCredit -= q[k].length; vudp.send(q[k], c.udpPort, c.ip); k++; }
+    if (k) q.splice(0, k);
     left += q.length;
   }
-  if (left) paceTimer = setTimeout(paceDrain, 1);
+  pacing = left > 0; if (pacing) setImmediate(paceDrain);
 }
 function sendUdpFrame(c, out) {
   const seq = ++vSeq >>> 0, n = Math.ceil(out.length / 1400), q = c.paceQ || (c.paceQ = []);
-  if (q.length > 600) { q.length = 0; c.waitKey = true; vStats.skipped++; encoderCmd('K'); return; }   // the Wi-Fi cannot keep up: start clean from the next keyframe
+  if (q.length > 1500) { q.length = 0; c.waitKey = true; vStats.skipped++; encoderCmd('K'); return; }   // the Wi-Fi cannot keep up: start clean from the next keyframe
   for (let g = 0; g * FEC_G < n; g++) {
     const lo = g * FEC_G, hi = Math.min(n, lo + FEC_G), par = Buffer.alloc(12 + 1400);
     par.writeUInt32LE(seq, 0); par.writeUInt16LE(0x8000 | g, 4); par.writeUInt16LE(n, 6); par.writeUInt32LE(out.length, 8);
@@ -457,7 +487,7 @@ function sendUdpFrame(c, out) {
     }
     q.push(par);
   }
-  if (!paceTimer) { paceT = process.hrtime.bigint(); paceCredit = 30000; paceDrain(); }
+  if (!pacing) { pacing = true; paceT = process.hrtime.bigint(); paceCredit = 24000; paceDrain(); }
 }
 let lossAt = 0, lastKeyAsk = 0;
 // First time the Quest app connects: do the PC-side setup by itself (one Windows prompt) instead of asking for button presses.
@@ -569,7 +599,7 @@ setInterval(async () => {
     if (open) { dashSeen = true; dashMiss = 0; } else if (dashSeen && ++dashMiss >= 3) quit();   // ~6 s gone, not just a reload
   } catch { if (dashSeen && ++dashMiss >= 3) quit(); }
 }, 2000);
-function quit() { try { require('child_process').execFileSync(path.join(__dirname, 'runtime', 'arclink_mic.exe'), ['--restore']); } catch {}   // give Windows its normal microphone back
+function quit() { try { require('child_process').execFileSync(path.join(__dirname, 'runtime', 'arclink_mic.exe'), ['--restore']); } catch {} try { require('child_process').execFileSync(MIC_EXE, ['--unmute']); } catch {}   // give Windows its normal microphone back
   stopDesktop(); exec('taskkill /f /im arclink_desktop.exe', () => {}); console.log('  Dashboard closed - ArcLink stopped.'); process.exit(0); }
 async function autoCapture() {
   try {
@@ -652,7 +682,8 @@ function forwardPose(m) {
     const c = m.c && m.c[hand];
     if (!c) { i += 16; delete lastHand[hand]; continue; }
     const b = c.b || [], ax = c.ax || [];
-    const pose = lastHand[hand] = Character.steady(lastHand[hand], Character.adjustHand(m.h, c, hand === 'left' ? -1 : 1, character), character.smooth);
+    const pose = m.raw ? { p: [c.p[0], c.p[1] + character.height / 100, c.p[2]], q: c.q }   // Raw: the hand exactly where the headset saw it
+      : lastHand[hand] = Character.steady(lastHand[hand], Character.adjustHand(m.h, c, hand === 'left' ? -1 : 1, character), character.smooth);
     put(pose.p); put(pose.q);
     // WebXR xr-standard gamepad: 0 trigger, 1 squeeze, 3 stick click, 4 A/X, 5 B/Y; axes 2,3 = stick
     if (m.ui) put([0, 0, 0, 0, 0, 0, 0, 0, 1]);   // ArcLink menu is open: controllers belong to the menu, not the game
@@ -686,7 +717,7 @@ function handleConn(ws, ip) {
         if (ws.isNative) { send(ws, { type: 'character', value: character }); autoSetup(); }
         clients.set(id, { ws, udpPort: Number(m.udp) || 0, name: m.name || `Device ${id}`, ua: m.ua || '', ip, device: m.device || 'vr', caps: m.caps || {}, local: ip === '127.0.0.1' || ip === '::1' || lanIPs().includes(ip) });
         // A viewer running on this PC must stay silent, or its sound gets recorded and sent again (echo loop).
-        send(ws, { type: 'welcome', id, pc: os.hostname(), hostOnline: !!host, xr, local: ip === '127.0.0.1' || ip === '::1' || lanIPs().includes(ip) });
+        send(ws, { type: 'welcome', appv: APP_VERSION, appurl: `http://${lanIPs()[0] || ''}${installPort === 80 ? '' : ':' + installPort}/ArcLink.apk`, id, pc: os.hostname(), hostOnline: !!host, xr, local: ip === '127.0.0.1' || ip === '::1' || lanIPs().includes(ip) });
         pushRoster(); if (!ws.isNative) send(host, { type: 'join', id });   // the Quest app gets its video directly, so the dashboard needn't open a browser video link to it
       } else if (role === 'pose') poseListeners.add(ws);
       return;
@@ -719,10 +750,7 @@ function handleConn(ws, ip) {
       // Browsers hide LAN IPs behind mDNS (.local) names that headsets often can't resolve: swap in the real IP.
       for (const hip of pickHostIP(c.ip)) send(c.ws, { ...fixMdns(m, hip), from: 'host' });
     } else if (role === 'client') {
-      if (m.type === 'pose') { // first headset that's sending tracking drives the game
-        if (!poseDriver || !clients.has(poseDriver) || Date.now() - poseDriverAt > 1000) poseDriver = id;
-        if (poseDriver === id) { poseDriverAt = Date.now(); if (m.h) forwardPose(m); }
-        return; }
+      if (m.type === 'pose') { onPose(id, clients.get(id), m); return; }
       if (m.type === 'device') { clients.get(id).device = m.device; pushRoster(); return; }
       if (m.type === 'capture') { autoCapture(); return; }
       if (m.type === 'wantvideo') { const c = clients.get(id); c.wantVideo = !!m.on; if (m.on) { c.waitKey = true; encoderCmd('K'); } ensureDesktop(); return; }
@@ -742,7 +770,7 @@ function handleConn(ws, ip) {
         return; }
       if (m.type === 'launch') { const g = steamGames().find(x => x.id === String(m.id)); if (g) launchGame(g); return; }
       if (m.type === 'needkey') { const c = clients.get(id); if (c) c.waitKey = true; if (Date.now() - (lastKeyAsk || 0) > 300) { lastKeyAsk = Date.now(); encoderCmd('K'); }
-        if (c && c.udp && !manualMbps && Date.now() - lossAt > 1500) { lossAt = Date.now(); vStats.lost = (vStats.lost || 0) + 1; setBitrate(vBitrate * 0.88); }   // lost Wi-Fi packets: ease off
+        if (c && c.udp && !manualMbps && Date.now() - lossAt > 1500) { lossAt = slowSince = Date.now(); chokeAt = vBitrate; chokeTime = lossAt; vStats.lost = (vStats.lost || 0) + 1; setBitrate(vBitrate * 0.88); }   // lost Wi-Fi packets: ease off
         return; }
       if (m.type === 'udpok') { const c = clients.get(id); if (c && c.udpPort) { c.udp = true; c.waitKey = true; encoderCmd('K'); console.log('  Video to ' + c.name + ' now over UDP'); } return; }
       if (m.type === 'ping') { send(ws, { type: 'pong', t: m.t }); return; }

@@ -4,6 +4,7 @@
 #define NOMINMAX
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <string>
 #include <windows.h>
 #include <unknwn.h>
 #include <d3d11_1.h>
@@ -27,6 +28,7 @@
 #include <thread>
 #include <vector>
 
+static int portShift() { const char* e = getenv("ARCLINK_PORT_SHIFT"); return e ? atoi(e) : 0; }
 static FILE* g_log = nullptr;
 static void LOG(const char* fmt, ...) {
     if (!g_log) { char p[MAX_PATH]; GetTempPathA(MAX_PATH, p); strcat_s(p, "arclink_desktop.log"); g_log = _fsopen(p, "w", 0x40); if (!g_log) return; }

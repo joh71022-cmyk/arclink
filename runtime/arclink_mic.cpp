@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#include <endpointvolume.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <io.h>
 #include <fcntl.h>
@@ -84,10 +85,24 @@ static void push(const short* p, size_t n) {
     if (g_q.size() > 4800) g_q.erase(g_q.begin(), g_q.end() - 1920);   // over 100 ms behind: jump to the newest 40 ms
 }
 
+// --mute: silence the default speakers and remember which. --unmute: undo it. Speakers the user muted are left alone.
+static std::wstring muteFile() { wchar_t p[MAX_PATH]; GetEnvironmentVariableW(L"LOCALAPPDATA", p, MAX_PATH); return std::wstring(p) + L"\\ArcLink\\muted_speakers.txt"; }
+static void muteSpeakers(bool on) {
+    IMMDeviceEnumerator* en = nullptr; if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en)))) return;
+    IMMDevice* d = nullptr; wchar_t id[512] = {0};
+    if (on) { LPWSTR w = nullptr; en->GetDefaultAudioEndpoint(eRender, eConsole, &d); if (d && SUCCEEDED(d->GetId(&w))) { wcsncpy(id, w, 511); CoTaskMemFree(w); } }
+    else { FILE* f = _wfopen(muteFile().c_str(), L"r, ccs=UTF-8"); if (!f) return; fgetws(id, 511, f); fclose(f); en->GetDevice(id, &d); }
+    IAudioEndpointVolume* v = nullptr; if (d) d->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, (void**)&v);
+    if (v && on) { BOOL was = FALSE; v->GetMute(&was); if (!was) { FILE* f = _wfopen(muteFile().c_str(), L"w, ccs=UTF-8"); if (f) { fputws(id, f); fclose(f); v->SetMute(TRUE, nullptr); } } }
+    if (v && !on) { v->SetMute(FALSE, nullptr); }
+    if (!on) _wremove(muteFile().c_str());
+    if (v) v->Release(); if (d) d->Release(); en->Release();
+}
 int main(int argc, char** argv) {
     const bool test = argc > 1 && !strcmp(argv[1], "--test");
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (argc > 1 && !strcmp(argv[1], "--restore")) { restoreMic(); return 0; }
+    if (argc > 1 && (!strcmp(argv[1], "--mute") || !strcmp(argv[1], "--unmute"))) { muteSpeakers(!strcmp(argv[1], "--mute")); return 0; }
     WAVEFORMATEX f{WAVE_FORMAT_PCM, 1, 48000, 96000, 2, 16, 0};
     IMMDevice* out = findDevice(eRender, L"CABLE Input");
     if (!out) { fprintf(stderr, "no CABLE Input device (install VB-CABLE)\n"); return 2; }

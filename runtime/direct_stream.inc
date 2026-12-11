@@ -126,14 +126,14 @@ static void encoderThread(Direct* d) {
 
     SOCKET sock = INVALID_SOCKET; DWORD lastTry = 0; int needInput = 0; uint32_t frameNo = 0, ring = 0, curBitrate = d->bitrate;
     std::vector<uint8_t> seqHeader; bool needKey = true;
-    DWORD lastGrab = GetTickCount();
+    DWORD lastGrab = GetTickCount(); const DWORD startedAt = lastGrab;
     struct Pend { uint32_t slot; std::array<float, 15> meta; };
     std::deque<Pend> pending; std::deque<std::array<float, 15>> inFlight;   // frames waiting / inside the encoder, with their poses
     auto connectServer = [&] {
         if (sock != INVALID_SOCKET || GetTickCount() - lastTry < 1000) return;
         lastTry = GetTickCount();
         SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(9948); inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
+        sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons((u_short)(9948 + portShift())); inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
         if (connect(s, (sockaddr*)&a, sizeof a) == 0) { BOOL nd = 1; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (char*)&nd, sizeof nd);
             send(s, d->sbs ? "G" : "D", 1, 0);   // say who we are: a game (G) always wins over the desktop streamer (D)
             u_long nb = 1; ioctlsocket(s, FIONBIO, &nb); sock = s; needKey = true; LOG("direct: connected to ArcLink server"); }
@@ -204,9 +204,10 @@ static void encoderThread(Direct* d) {
     };
     auto feed = [&] {
         uint32_t slot = pending.front().slot; auto meta = pending.front().meta; pending.pop_front();
-        if (d->bitrate != curBitrate) { curBitrate = d->bitrate; HRESULT hb = setU(CODECAPI_AVEncCommonMeanBitRate, curBitrate); HRESULT hp = setU(CODECAPI_AVEncCommonMaxBitRate, curBitrate + curBitrate / 4); HRESULT ho = E_FAIL; IMFMediaType* ct = nullptr;
-            if (SUCCEEDED(mft->GetOutputCurrentType(0, &ct))) { ct->SetUINT32(MF_MT_AVG_BITRATE, curBitrate); ho = mft->SetOutputType(0, ct, 0); ct->Release(); }
-            static int nb = 0; if (nb++ < 12) LOG("direct: live bitrate -> %u Mbps (mean %08x, max %08x, output-type %08x)", curBitrate / 1000000, (unsigned)hb, (unsigned)hp, (unsigned)ho); }
+        // Intel's encoder ignores bitrate changes while running (they return S_FALSE), so a big change restarts it.
+        // Backing off happens quickly (the Wi-Fi is struggling); going up waits, because each restart costs a moment.
+        { const float want = (float)d->bitrate / curBitrate; const DWORD age = GetTickCount() - startedAt;
+          if ((want < 0.75f && age > 2000) || (want > 1.25f && age > 8000)) { LOG("direct: bitrate %u -> %u Mbps", curBitrate / 1000000, d->bitrate.load() / 1000000); curBitrate = d->bitrate; g_restartEnc = true; } }
         if (needKey) { setU(CODECAPI_AVEncVideoForceKeyFrame, 1); needKey = false; }
         IMFMediaBuffer* mb = nullptr; IMFSample* smp = nullptr;
         MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), nv12[slot], 0, FALSE, &mb); MFCreateSample(&smp); smp->AddBuffer(mb);
@@ -217,6 +218,7 @@ static void encoderThread(Direct* d) {
     };
 
     timeBeginPeriod(1);   // 1 ms sleeps really mean 1 ms
+    { PROCESS_POWER_THROTTLING_STATE pt{1, 4, 0}; SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &pt, sizeof pt); }   // keep that true when the game window is hidden (4 = ignore-timer-resolution, turned off)
     DWORD lastStat = GetTickCount(), lastSec = GetTickCount(); uint64_t sBytes = 0, sSent = 0, sSub = 0, sSkip = 0, sGrab = 0; uint64_t pSub = 0, pGrab = 0, pGF = 0, pFed = 0, pOut = 0;
     d->encW = EW; d->encH = EH;
     while (d->run) {
@@ -224,7 +226,7 @@ static void encoderThread(Direct* d) {
             uint64_t by = d->bytes.load(), se = d->sent.load(), su = d->submitted.load() , sk = d->skipped.load(), gr = d->grabbed.load();
             char m[160]; int ln = snprintf(m, sizeof m, "STAT %u %u %.1f %.1f %.1f %.1f %.1f %u %d %d", d->encW, d->encH, (by - sBytes) * 8.0 / dt / 1000.0,
                 (se - sSent) * 1000.0 / dt, (su - sSub) * 1000.0 / dt, (sk - sSkip) * 1000.0 / dt, (gr - sGrab) * 1000.0 / dt, d->bitrate.load(), g_qvs.load(), g_lowPower.load());
-            udpSend(9945, m, ln); sBytes = by; sSent = se; sSub = su; sSkip = sk; sGrab = gr; }
+            udpSend(9945 + portShift(), m, ln); sBytes = by; sSent = se; sSub = su; sSkip = sk; sGrab = gr; }
         if (GetTickCount() - lastStat > 5000) { lastStat = GetTickCount();
             uint64_t cSub = d->submitted.load(), cGrab = d->grabbed.load(), cGF = d->grabFail.load(), cFed = d->fed.load(), cOut = d->outputs.load();
             LOG("pipeline 5s: submitted %llu, game-side busy %llu, grabbed %llu, grab-wait %llu, encoded-in %llu, encoded-out %llu, sent %llu, needInput %d, pending %d",

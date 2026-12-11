@@ -85,7 +85,7 @@ static void audioThread(bool gameOnly) {
                     if (!silent) v = isFloat ? ((float*)d)[(i + j) * ch + cc] : ((int16_t*)d)[(i + j) * ch + cc] / 32768.f;
                     pkt.push_back((int16_t)(std::max(-1.f, std::min(1.f, v)) * 32767));
                 }
-                udpSend(9947, pkt.data(), (int)(pkt.size() * 2));
+                udpSend(9947 + portShift(), pkt.data(), (int)(pkt.size() * 2));
             }
             cap->ReleaseBuffer(fr);
         }

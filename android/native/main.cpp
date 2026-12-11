@@ -17,6 +17,8 @@
 #define XR_USE_PLATFORM_ANDROID
 #define XR_USE_GRAPHICS_API_OPENGL_ES
 #include <openxr/openxr.h>
+#include <time.h>
+#define XR_USE_TIMESPEC
 #include <openxr/openxr_platform.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -91,6 +93,7 @@ static std::vector<Game> g_games;
 struct Mod { std::string game, gameName, kind, id, name, desc; bool on; };
 static std::vector<Mod> g_mods;       // from the PC's mod store (mods and mod packs)
 static std::string g_modMsg;
+static const int APP_VERSION = 16; static int g_newApp = 0; static std::string g_appUrl;   // set when the PC has a newer headset app
 static int g_modPage = 0; static std::string g_storeGame;
 static std::atomic<int> g_uiDirty{1};
 struct Hap { int hand; float amp; float ms; };
@@ -196,6 +199,15 @@ static bool micAllowed() {
     jstring str = g_env->NewStringUTF("android.permission.RECORD_AUDIO"); bool ok = m && g_env->CallIntMethod(g_act, m, str) == 0;
     if (g_env->ExceptionCheck()) { g_env->ExceptionClear(); ok = false; } g_env->DeleteLocalRef(str); g_env->DeleteLocalRef(c); return ok;
 }
+static void openUrl(const std::string& u) {   // hands the address to the Quest browser
+    if (!g_env) return; JNIEnv* e = g_env;
+    jclass uc = e->FindClass("android/net/Uri"), ic = e->FindClass("android/content/Intent"), ac = e->GetObjectClass(g_act);
+    jstring us = e->NewStringUTF(u.c_str()), act = e->NewStringUTF("android.intent.action.VIEW");
+    jobject uri = e->CallStaticObjectMethod(uc, e->GetStaticMethodID(uc, "parse", "(Ljava/lang/String;)Landroid/net/Uri;"), us);
+    jobject in = e->NewObject(ic, e->GetMethodID(ic, "<init>", "(Ljava/lang/String;Landroid/net/Uri;)V"), act, uri);
+    e->CallVoidMethod(g_act, e->GetMethodID(ac, "startActivity", "(Landroid/content/Intent;)V"), in);
+    if (e->ExceptionCheck()) e->ExceptionClear();
+}
 static void micAsk() {
     if (!g_env) return; jclass c = g_env->GetObjectClass(g_act); jmethodID m = g_env->GetMethodID(c, "requestPermissions", "([Ljava/lang/String;I)V");
     jclass sc = g_env->FindClass("java/lang/String"); jstring str = g_env->NewStringUTF("android.permission.RECORD_AUDIO"); jobjectArray arr = g_env->NewObjectArray(1, sc, str);
@@ -275,7 +287,7 @@ static void videoPacket(const uint8_t* p, size_t n) {   // [0x56][flags][u16 w][
     g_lastVideo = nowSec();
 }
 // Video over UDP (see server.js): pieces of each frame are put back together here.
-static std::atomic<int> g_udpPort{0}; static std::atomic<bool> g_udpOk{false};
+static std::atomic<int> g_udpPort{0}; static std::atomic<bool> g_udpOk{false}, g_poseUdp{false}; static int g_udpSock = -1; static sockaddr_in g_poseTo{};
 
 static void udpVideoThread() {
     int s = socket(AF_INET, SOCK_DGRAM, 0); if (s < 0) return;
@@ -286,9 +298,9 @@ static void udpVideoThread() {
     std::vector<uint8_t> frame; std::vector<bool> have, parHave; std::vector<std::vector<uint8_t>> par; uint32_t cur = 0, flen = 0; size_t lastLen = 0; int got = 0, total = 0; double lastAsk = 0;
     uint8_t pk[2048];
     while (!g_quit) {
-        ssize_t n = recv(s, pk, sizeof pk, 0); if (n < 8) continue;
+        sockaddr_in from{}; socklen_t fl2 = sizeof from; ssize_t n = recvfrom(s, pk, sizeof pk, 0, (sockaddr*)&from, &fl2); if (n < 8) continue;
         uint32_t seq; uint16_t idx, cnt; memcpy(&seq, pk, 4); memcpy(&idx, pk + 4, 2); memcpy(&cnt, pk + 6, 2);
-        if (!seq) { if (!g_udpOk) { g_udpOk = true; sendJson("{\"type\":\"udpok\"}"); LOG("video over UDP"); } continue; }   // probe from the PC
+        if (!seq) { if (!g_udpOk) { g_poseTo = from; g_udpSock = s; g_udpOk = true; sendJson("{\"type\":\"udpok\"}"); LOG("video over UDP"); } continue; }   // probe from the PC
         const bool isPar = (idx & 0x8000) != 0; const int pidx = idx & 0x7fff; const int FEC_G = 6;
         if (n < 9 || !cnt || cnt > 4000 || (!isPar && idx >= cnt) || (isPar && n < 13)) continue;
         if (seq != cur) {
@@ -342,8 +354,10 @@ static void setFromPc(const std::string& k, int v);
 static void handleJson(const std::string& s) {
     std::string type; if (!jStr(s, "type", type)) return;
     std::lock_guard<std::mutex> l(g_stMx);
+    if (type == "poseok") { g_poseUdp = true; return; }
     if (type == "welcome" || type == "xr") {
         size_t at = type == "welcome" ? s.find("\"xr\":") : 0; if (at == std::string::npos) at = 0;
+        if (type == "welcome") { double av = 0; jNum(s, "appv", av); jStr(s, "appurl", g_appUrl); g_newApp = av > APP_VERSION ? (int)av : 0; }
         std::string pc; if (type == "welcome" && jStr(s, "pc", pc) && !pc.empty()) g_pcName = pc;
         std::string sub = s.substr(at); bool a = false; jBool(sub, "active", a); g_gameActive = a; jStr(sub, "app", g_app);
         g_uiDirty = 1;
@@ -438,7 +452,7 @@ static void netThread() {
         sendJson("{\"type\":\"hello\",\"role\":\"client\",\"name\":\"Quest (ArcLink app)\",\"device\":\"vr\",\"ua\":\"ArcLink native\",\"caps\":{\"H264\":\"hw\"},\"udp\":" + std::to_string(g_udpPort.load()) + "}");
         sendJson("{\"type\":\"wantvideo\",\"on\":true}");
         sendJson("{\"type\":\"games\"}");
-        g_udpOk = false; { std::lock_guard<std::mutex> l(g_cMx); g_waitKey = true; }
+        g_udpOk = false; g_poseUdp = false; { std::lock_guard<std::mutex> l(g_cMx); g_waitKey = true; }
         buf.clear(); double lastRx = nowSec();
         uint8_t tmp[65536];
         while (!g_quit) {
@@ -599,6 +613,7 @@ static void drawMenu(Canvas& c) {
     fillRR(c, 46, 96, 54, 6, 3, accentUI());
     const char* tabs[7] = {"Home", "Games", "Picture", "Body", "Settings", "Hands", "Store"};
     for (int i = 0; i < 7; i++) btn(c, 36, 130 + i * 80, 232, 66, "tab" + std::to_string(i), tabs[i], g_tab == i, 0x00FFFFFF);
+    if (g_newApp) btn(c, 160, 36, 112, 52, "upd", "Update", true, 0x40FFFFFF, 0.7f);
     fillRR(c, 44, c.h - 92, 18, 18, 9, g_connected ? rgba(41, 227, 140) : rgba(240, 80, 80));
     text(c, 72, c.h - 104, clip(g_connected ? g_pcName : "Offline", 200, 0.85f), SOFT, 0.85f);
     int X = 320, R = c.w - 40, W = R - X;
@@ -713,8 +728,8 @@ static void drawMenu(Canvas& c) {
         if (pages > 1) { btn(c, X, c.h - 92, 150, 60, "mp-", "< Prev"); btn(c, R - 150, c.h - 92, 150, 60, "mp+", "Next >"); }
     } else if (g_tab == 5) {
         text(c, X, 44, "Hands and character", WHITE, 1.3f);
-        chips(c, X, 112, "Hand prediction", "s:lead:", {"Off", "Low", "Normal", "High"}, g_set.lead);
-        text(c, X + 250, 182, "Less felt delay. Lower it if your hands overshoot.", FAINT, 0.72f);
+        chips(c, X, 112, "Hand prediction", "s:lead:", {"Raw", "Low", "Normal", "High"}, g_set.lead);
+        text(c, X + 250, 182, "Raw: no prediction or hand changes. Others hide the delay.", FAINT, 0.72f);
         const char* lab[7] = {"Height (cm)", "Arm length (%)", "Hands apart (cm)", "Hands up (cm)", "Hands forward (cm)", "Hand tilt (deg)", "Steadying (adds delay)"};
         for (int i = 0; i < 7; i++) { int y = 224 + i * 68; char v[24]; snprintf(v, sizeof v, "%.0f", g_char[i]);
             text(c, X, y + 14, lab[i], SOFT, 0.85f);
@@ -974,7 +989,8 @@ static void initSessionObjects() {
     uint32_t nf = 0; xrEnumerateSwapchainFormats(g_sess, 0, &nf, nullptr); std::vector<int64_t> fm(nf); xrEnumerateSwapchainFormats(g_sess, nf, &nf, fm.data());
     int64_t fmt = GL_SRGB8_ALPHA8; bool has = false; for (auto f : fm) if (f == GL_SRGB8_ALPHA8) has = true; if (!has && nf) fmt = fm[0];
     for (int e = 0; e < 2; e++) {
-        Eye& E = g_eyes[e]; E.w = vcv[e].recommendedImageRectWidth; E.h = vcv[e].recommendedImageRectHeight;
+        Eye& E = g_eyes[e]; // draw finer than Quest's default so the upscaler has real panel pixels to fill
+        E.w = std::min(vcv[e].maxImageRectWidth, vcv[e].recommendedImageRectWidth * 5 / 4) & ~7u; E.h = std::min(vcv[e].maxImageRectHeight, vcv[e].recommendedImageRectHeight * 5 / 4) & ~7u;
         XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO}; ci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT; ci.format = fmt;
         ci.sampleCount = 1; ci.width = E.w; ci.height = E.h; ci.faceCount = 1; ci.arraySize = 1; ci.mipCount = 1;
         XRC(xrCreateSwapchain(g_sess, &ci, &E.sc));
@@ -1061,6 +1077,7 @@ static void doButton(const std::string& id) {
     else if (id.rfind("q:", 0) == 0) { sendJson("{\"type\":\"quality\",\"preset\":\"" + jEsc(id.substr(2)) + "\"}"); std::lock_guard<std::mutex> l(g_stMx); g_preset = id.substr(2); }
     else if (id.rfind("tab", 0) == 0) { g_tab = atoi(id.c_str() + 3); if (g_tab == 6) { g_storeGame.clear(); g_modPage = 0; sendJson("{\"type\":\"games\"}"); sendJson("{\"type\":\"mods\"}"); } }
     else if (id.rfind("sg:", 0) == 0) { g_storeGame = id.substr(3); g_modPage = 0; }
+    else if (id == "upd") { openUrl(g_appUrl); g_menuOpen = false; }
     else if (id == "sback") { g_storeGame.clear(); g_modPage = 0; }
     else if (id == "mp-") g_modPage = std::max(0, g_modPage - 1);
     else if (id == "mp+") g_modPage++;
@@ -1113,7 +1130,11 @@ static void frame() {
     if (headOk && !g_screenPlaced) { placeInFront(head.pose, 1.0f + SCREEN_W[g_set.screen] * 0.55f, g_screenPos, g_screenRot); g_screenPlaced = true; }
 
     XrSpaceLocation grip[2]{{XR_TYPE_SPACE_LOCATION}, {XR_TYPE_SPACE_LOCATION}}, aim[2]{{XR_TYPE_SPACE_LOCATION}, {XR_TYPE_SPACE_LOCATION}};
-    for (int h = 0; h < 2; h++) { xrLocateSpace(gripSp[h], g_space, T + (XrTime)LEAD_MS[g_set.lead] * 1000000, &grip[h]); xrLocateSpace(aimSp[h], g_space, T, &aim[h]); }
+    // Raw: where the controller is right now, with no prediction at all. Otherwise: where it will be when you see the frame, plus the lead.
+    const bool raw = g_set.lead == 0; XrTime handT = T + (XrTime)LEAD_MS[g_set.lead] * 1000000;
+    if (raw) { static PFN_xrConvertTimespecTimeToTimeKHR conv = [] { PFN_xrConvertTimespecTimeToTimeKHR f = nullptr; xrGetInstanceProcAddr(g_inst, "xrConvertTimespecTimeToTimeKHR", (PFN_xrVoidFunction*)&f); return f; }();
+        timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); XrTime nowT; if (conv && XR_SUCCEEDED(conv(g_inst, &ts, &nowT))) handT = nowT; }
+    for (int h = 0; h < 2; h++) { xrLocateSpace(gripSp[h], g_space, handT, &grip[h]); xrLocateSpace(aimSp[h], g_space, T, &aim[h]); }
     float trig[2], sq[2]; XrVector2f stick[2]; bool sc[2], ba[2], bb[2];
     for (int h = 0; h < 2; h++) { trig[h] = getF(aTrig, h); sq[h] = getF(aSqueeze, h); stick[h] = getV(aStick, h); sc[h] = getB(aStickClick, h); ba[h] = getB(aA, h); bb[h] = getB(aB, h); }
     bool menuBtn = getB(aMenu, 0);
@@ -1188,7 +1209,7 @@ static void frame() {
         for (int h = 0; h < 2; h++) {
             if (!(grip[h].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) continue;
             auto& gr = grip[h].pose;
-            V3 GP = rcP({gr.position.x, gr.position.y, gr.position.z}); GP = add(shoulder, mul(sub(GP, shoulder), ARM[g_set.arm]));
+            V3 GP = rcP({gr.position.x, gr.position.y, gr.position.z}); if (!raw) GP = add(shoulder, mul(sub(GP, shoulder), ARM[g_set.arm]));
             Q4 GQ = rcQ({gr.orientation.x, gr.orientation.y, gr.orientation.z, gr.orientation.w});
             struct { V3 position; Q4 orientation; } g{GP, GQ};
             // xr-standard gamepad order: 0 trigger, 1 squeeze, 2 -, 3 stick click, 4 A/X, 5 B/Y; axes 2,3 = stick (y down)
@@ -1197,7 +1218,10 @@ static void frame() {
                 trig[h], sq[h], sc[h] ? 1 : 0, ba[h] ? 1 : 0, bb[h] ? 1 : 0, stick[h].x, -stick[h].y);
             first = false;
         }
-        k += snprintf(m + k, sizeof m - k, "}}"); sendJson(std::string(m, k));
+        static uint32_t poseN = 0; poseN++;
+        k += snprintf(m + k, sizeof m - k, "},\"n\":%u,\"raw\":%d}", poseN, raw ? 1 : 0);
+        if (g_udpOk) sendto(g_udpSock, m, k, 0, (sockaddr*)&g_poseTo, sizeof g_poseTo);
+        if (!g_udpOk || !g_poseUdp || poseN % 8 == 0) sendJson(std::string(m, k));
     }
     // ---- vibration from the game ----
     { std::vector<Hap> hs; { std::lock_guard<std::mutex> l(g_stMx); hs.swap(g_haps); }
@@ -1313,7 +1337,7 @@ void android_main(android_app* app) {
     uint32_t ne = 0; xrEnumerateInstanceExtensionProperties(nullptr, 0, &ne, nullptr);
     std::vector<XrExtensionProperties> exts(ne, {XR_TYPE_EXTENSION_PROPERTIES}); xrEnumerateInstanceExtensionProperties(nullptr, ne, &ne, exts.data());
     std::vector<const char*> want = {XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME};
-    for (const char* opt : {"XR_FB_display_refresh_rate", "XR_EXT_performance_settings", "XR_FB_composition_layer_settings"}) for (auto& e : exts) if (!strcmp(e.extensionName, opt)) want.push_back(opt);
+    for (const char* opt : {"XR_FB_display_refresh_rate", "XR_EXT_performance_settings", "XR_FB_composition_layer_settings", "XR_KHR_convert_timespec_time"}) for (auto& e : exts) if (!strcmp(e.extensionName, opt)) want.push_back(opt);
     for (auto w : want) if (!strcmp(w, "XR_FB_composition_layer_settings")) g_hasLayerSettings = true;
     XrInstanceCreateInfoAndroidKHR ia{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR}; ia.applicationVM = app->activity->vm; ia.applicationActivity = app->activity->clazz;
     XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO}; ci.next = &ia; strcpy(ci.applicationInfo.applicationName, "ArcLink"); ci.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 34);

@@ -57,6 +57,7 @@
 #pragma comment(lib, "mfuuid.lib")
 
 // ------------------------------------------------------------------ utils
+static int portShift() { const char* e = getenv("ARCLINK_PORT_SHIFT"); return e ? atoi(e) : 0; }   // tests run beside the real ArcLink
 static FILE* g_log = nullptr;
 static void LOG(const char* fmt, ...) {
     if (!g_log) {
@@ -102,7 +103,7 @@ static std::once_flag g_udpOnce;
 static void udpThread() {
     WSADATA w; WSAStartup(MAKEWORD(2, 2), &w);
     SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(9944); inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
+    sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons((u_short)(9944 + portShift())); inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
     if (bind(s, (sockaddr*)&a, sizeof a) != 0) { LOG("UDP bind failed (%d) â€” is another ArcLink XR app running?", WSAGetLastError()); return; }
     LOG("tracking: listening on udp 9944");
     float f[44];
@@ -152,7 +153,7 @@ static void udpSend(int port, const void* d, int n) {
     sendto(s, (const char*)d, n, 0, (sockaddr*)&a, sizeof a);
 }
 // "XR 1 <app>" = a game is presenting frames, "XR 0" = stopped. The server switches headsets to PC VR view.
-static void notifyStatus(bool on, const std::string& app) { std::string m = on ? "XR 1 " + std::to_string(GetCurrentProcessId()) + "|" + app : "XR 0"; udpSend(9945, m.data(), (int)m.size()); }
+static void notifyStatus(bool on, const std::string& app) { std::string m = on ? "XR 1 " + std::to_string(GetCurrentProcessId()) + "|" + app : "XR 0"; udpSend(9945 + portShift(), m.data(), (int)m.size()); }
 
 #include "audio_capture.inc"
 
@@ -899,7 +900,7 @@ static XrResult XRAPI_CALL rtApplyHapticFeedback(XrSession h, const XrHapticActi
     std::vector<int> hands;
     if (hi->subactionPath) hands.push_back(s->inst->paths[hi->subactionPath].find("right") != std::string::npos ? 1 : 0);
     else for (auto& bd : a->binds) if (std::find(hands.begin(), hands.end(), bd.hand) == hands.end()) hands.push_back(bd.hand);
-    for (int hand : hands) { char m[48]; int n = snprintf(m, sizeof m, "HAP %d %.2f %d", hand, amp, ms); udpSend(9945, m, n); }
+    for (int hand : hands) { char m[48]; int n = snprintf(m, sizeof m, "HAP %d %.2f %d", hand, amp, ms); udpSend(9945 + portShift(), m, n); }
     return XR_SUCCESS;
 }
 static XrResult XRAPI_CALL rtStopHapticFeedback(XrSession, const XrHapticActionInfo*) { return XR_SUCCESS; }

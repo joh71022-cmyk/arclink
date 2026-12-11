@@ -34,8 +34,7 @@ if (-not (Test-Path $ico)) {
 }
 
 # --- the files ArcLink needs to run, and nothing personal (no cert.json: each PC makes its own) ---
-Copy-Item (Join-Path $root 'server.js'), (Join-Path $root 'character.js'), (Join-Path $root 'mods.js'), (Join-Path $root 'mods-catalog.sample.json'), (Join-Path $root 'ArcLink.vbs'), (Join-Path $root 'package.json'), $ico, (Join-Path $root 'install\README.txt'), (Join-Path $root 'install\licenses.txt') $stage
-Set-Content (Join-Path $stage 'version.txt') $Version -Encoding ascii
+Copy-Item (Join-Path $root 'server.js'), (Join-Path $root 'character.js'), (Join-Path $root 'update.js'), (Join-Path $root 'version.txt'), (Join-Path $root 'mods.js'), (Join-Path $root 'mods-catalog.sample.json'), (Join-Path $root 'ArcLink.vbs'), (Join-Path $root 'package.json'), $ico, (Join-Path $root 'install\README.txt'), (Join-Path $root 'install\licenses.txt') $stage
 Copy-Item (Join-Path $root 'public') $stage -Recurse
 Remove-Item (Join-Path $stage 'public\downloads') -Recurse -Force -ErrorAction SilentlyContinue   # the website's own copies of these packages
 New-Item -ItemType Directory -Force "$stage\install", "$stage\bin", "$stage\runtime", "$stage\node_modules" | Out-Null
