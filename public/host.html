@@ -1,0 +1,539 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ArcLink Host</title>
+<style>
+:root{--bg:#000000;--panel:#0d0d0d;--line:#262626;--txt:#ffffff;--dim:#a0a0a0;--a:#ffffff;--b:#d0d0d0;--warn:#ffb547;--bad:#ff5d7a}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 "Segoe UI Variable","Segoe UI",system-ui,sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:28px 16px 60px}
+header{display:flex;align-items:center;gap:14px;margin-bottom:26px}
+.logo{width:42px;height:42px;border-radius:12px;background:var(--a);display:grid;place-items:center}
+.logo svg{width:24px}
+h1{font-size:22px;margin:0;letter-spacing:.3px}h1 span{color:var(--dim);font-weight:400;font-size:14px;margin-left:8px}
+.pill{margin-left:auto;padding:6px 12px;border-radius:99px;border:1px solid var(--line);background:var(--panel);font-size:12px;display:flex;gap:8px;align-items:center}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}.dot.on{background:var(--b);}
+.grid{display:grid;grid-template-columns:1.35fr 1fr;gap:18px;align-items:start}@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px;}
+.card h2{margin:0 0 12px;font-size:13px;text-transform:uppercase;letter-spacing:1.4px;color:var(--dim);font-weight:600}
+.preview{position:relative;aspect-ratio:16/9;border-radius:12px;overflow:hidden;background:#000;display:grid;place-items:center}
+.preview video{width:100%;height:100%;object-fit:contain}
+.preview .empty{color:var(--dim);text-align:center}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+button,select,input[type=range]{font:inherit;color:var(--txt)}
+button{border:1px solid var(--line);background:rgba(255,255,255,.06);padding:10px 16px;border-radius:12px;cursor:pointer;transition:.15s}
+button:hover{background:rgba(255,255,255,.12)}
+button.pri{background:var(--a);color:#000000;font-weight:600;border-color:transparent}
+button.pri:hover{filter:brightness(1.12)}
+button.danger{color:var(--bad)}
+.url{font:600 20px/1.2 Consolas,monospace;padding:14px;border-radius:12px;background:#000a;border:1px dashed #e9a23b66;word-break:break-all;margin:6px 0}
+.hint{color:var(--dim);font-size:12.5px}
+.chk{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:10px 12px;margin-top:8px;border-radius:12px;border:1px solid #ffb34766;background:#ffb34714}
+.chk.ok{border-color:#6fbf8e55;background:#6fbf8e10}
+.chk>i{flex:none;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-weight:700;background:#ffb347;color:#000000}
+.chk.ok>i{background:#6fbf8e}
+.chk>div{flex:1 1 220px;display:grid;gap:2px}.chk>button{margin-left:38px}.chk span{color:var(--dim);font-size:12.5px}
+.presets{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.presets button{padding:10px 6px;font-size:12.5px}.presets button.sel{border-color:var(--a);background:#e9a23b2a}
+label.f{display:grid;grid-template-columns:110px 1fr 70px;align-items:center;gap:10px;margin-top:12px;font-size:13px}
+label.f output{text-align:right;color:var(--b);font-variant-numeric:tabular-nums}
+input[type=range]{accent-color:var(--a);width:100%}
+select{background:#18211d;border:1px solid var(--line);border-radius:10px;padding:7px}
+.devs{display:grid;gap:10px}
+.dev{display:grid;grid-template-columns:40px 1fr auto;gap:12px;align-items:center;padding:12px;border-radius:14px;background:#ffffff08;border:1px solid var(--line)}
+.dev .ic{width:40px;height:40px;border-radius:10px;background:#6fbf8e1f;display:grid;place-items:center;color:var(--b)}
+.dev .n{font-weight:600}.dev .s{font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}
+.stat{padding:10px;border-radius:12px;background:#ffffff07;border:1px solid var(--line)}
+.stat b{display:block;font-size:18px;font-variant-numeric:tabular-nums}.stat span{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:1px}
+nav{display:flex;gap:8px;margin:0 0 16px}nav button.sel{background:#fff;color:#000;font-weight:600;border-color:transparent}
+[hidden]{display:none!important}
+.mod{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}.mod b{display:block}
+.mods h3{margin:18px 0 6px;font-size:16px}
+.mods input{flex:1;min-width:240px;background:#000;color:#fff;border:1px solid var(--line);border-radius:10px;padding:8px;font:inherit}
+.none{color:var(--dim);padding:18px;text-align:center;border:1px dashed var(--line);border-radius:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="2"><path d="M3 9a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3h-3l-2-3h-2l-2 3H6a3 3 0 0 1-3-3z"/></svg></div>
+    <h1>ArcLink<span>PC VR on your headset over Wi-Fi</span></h1>
+    <div class="pill"><i class="dot" id="srvDot"></i><span id="srvTxt">Connecting…</span></div>
+  </header>
+  <nav><button id="tabMain" class="sel">Home</button><button id="tabMods">Mods</button></nav>
+  <div id="modsPage" class="card mods" hidden>
+    <h2>Mods</h2>
+    <div class="hint">Mods for the Steam games installed on this PC. Cheat and mod-menu mods are not allowed. Only use a catalog you trust: mods run as programs on your PC.</div>
+    <div class="row"><input id="modSrc" placeholder="https://raw.githubusercontent.com/you/your-mods/main/catalog.json"><button id="modSave">Save catalog</button><button id="modRefresh">Refresh</button></div>
+    <div class="hint" id="modMsg" style="margin-top:10px"></div>
+    <div id="modList"></div>
+  </div>
+  <div id="mainPage">
+
+  <div class="card" id="start" style="margin:0 0 16px">
+    <h2>Get started</h2>
+    <ol style="margin:0;padding-left:20px;line-height:2">
+      <li>Put on your Quest and open the <b>Browser</b>. Go to <b id="instUrl" style="font-size:20px">…</b> and press <b>Download the app</b>.</li>
+      <li>Open <b>ArcLink</b> on the Quest (Library, Unknown sources). It finds this PC and sets up everything, microphone included. Say yes if Windows asks once.</li>
+      <li>Pick a game from the ArcLink menu, or press Play in Steam. Your voice goes to games by itself.</li>
+    </ol>
+  </div>
+  <div class="grid">
+    <div class="card">
+      <div id="xrBanner" hidden style="margin:-4px 0 12px;padding:10px 14px;border-radius:12px;background:#ffffff10;border:1px solid #6fbf8e66">
+        <b id="xrApp"></b> is running and streaming to your headset. <button onclick="ws.send(JSON.stringify({type:'quitgame'}))" style="padding:4px 12px;margin-left:10px;border-color:#ff5d7a;color:#ff5d7a">Quit game</button></div>
+      <h2>Stream source</h2>
+      <div class="preview"><video id="pv" muted autoplay playsinline></video><div class="empty" id="pvEmpty">Put your headset on and start a game from <b>ArcLink Home</b>.<br>It shows up here.</div></div>
+      <div class="row">
+        <button class="pri" id="pick" hidden>Share a window instead</button>
+        <button id="stop" class="danger" hidden>Stop</button>
+        <label class="hint" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="audio" checked> Send PC audio</label>
+      </div>
+      <div class="stats">
+        <div class="stat"><span>Devices</span><b id="stDev">0</b></div>
+        <div class="stat"><span>Send fps</span><b id="stFps">–</b></div>
+        <div class="stat"><span>Mbps total</span><b id="stBr">–</b></div>
+        <div class="stat"><span>Encoder</span><b id="stEnc" style="font-size:13px">–</b></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Setup checklist</h2>
+      <div id="setup"><div class="hint">Checking…</div></div>
+    </div>
+
+    <div class="card">
+      <h2>Headset microphone</h2>
+      <div class="hint" id="micState">…</div>
+      <label class="f" style="margin-top:10px">Play my voice to<select id="micOut"><option value="">Off (not played on this PC)</option></select><span></span></label>
+      <button id="micPick">Show my sound devices</button>
+      <div class="hint" style="margin-top:8px">Games and Discord only hear a <b>microphone</b>, so pick <b>CABLE Input</b> here (ArcLink picks it for you when it is installed), then choose <b>CABLE Output</b> as the microphone in the game. Picking your speakers just lets you hear yourself.</div>
+    </div>
+
+    <div class="card">
+      <h2>Connect a headset</h2>
+      <div class="hint">On the headset, open the browser and go to:</div>
+      <div id="urls"></div>
+      <div class="hint">First time only: tap <b>Advanced</b>, then <b>Proceed</b>, on the certificate warning. Then press <b>Enter VR</b>. Several headsets can join at once.</div>
+      <div class="hint" style="margin-top:12px"><b>Quest app:</b> it finds this PC by itself, and the menu button opens the ArcLink menu. Install <i>android\ArcLink.apk</i> with SideQuest, or open <span id="apk"></span> in the headset browser. Phones: <i>ArcLink-Phone.apk</i>.</div>
+    </div>
+
+    <div class="card">
+      <h2>Quality</h2>
+      <div class="presets" id="presets" style="grid-template-columns:1.6fr 1fr 1fr 1fr 1fr">
+        <button data-p="auto">Auto</button><button data-p="perf">Smooth</button><button data-p="bal">Balanced</button><button data-p="qual">Sharp text</button><button data-p="ultra">Ultra</button>
+      </div>
+      <div id="autoInfo" class="hint" style="margin-top:10px"></div>
+      <div class="f" style="margin-top:10px">Quest app</div>
+      <label class="f">Stream bitrate<select id="qBr"><option value="0">Automatic</option><option>15</option><option>25</option><option>35</option><option>45</option><option>60</option><option>80</option><option>100</option></select><span></span></label>
+      <label class="f">Picture size<select id="qRes"><option value="-1">Auto (learns what your PC can hold)</option><option value="0">864 x 928</option><option value="1">1024 x 1104</option><option value="2">1216 x 1312</option><option value="3">1440 x 1536</option><option value="4">1664 x 1776</option></select><span></span></label>
+      <label class="f">Upscaler<select id="qUp"><option value="-1">Keep headset setting</option><option value="0">None</option><option value="1">FSR-style sharp</option><option value="2">FSR-style extra sharp</option><option value="3">Cartoon games (Gorilla Tag)</option></select><span></span></label>
+      <label class="f">Delay readout in game<select id="qHud"><option value="-1">Keep headset setting</option><option value="1">On</option><option value="0">Off</option></select><span></span></label>
+      <details id="manual" style="margin-top:6px"><summary class="hint" style="cursor:pointer">Manual settings</summary>
+      <label class="f">Bitrate<input type="range" id="br" min="5" max="150" step="1"><output id="brO"></output></label>
+      <label class="f">Frame rate<input type="range" id="fps" min="30" max="120" step="1"><output id="fpsO"></output></label>
+      <label class="f">Resolution<input type="range" id="res" min="50" max="100" step="5"><output id="resO"></output></label>
+      <label class="f">Codec<select id="codec"><option value="auto">Auto (hardware)</option><option value="VP9">VP9</option><option value="H265">H.265</option><option value="AV1">AV1</option><option value="H264">H.264</option></select><span></span></label>
+      <label class="f">Priority<select id="deg"><option value="maintain-framerate">Smoothness</option><option value="balanced">Balanced</option><option value="maintain-resolution">Sharpness</option></select><span></span></label>
+      </details>
+      <p class="hint">A preset changes the stream bitrate right away. Sharper game pictures start the next time you launch the game. Ultra may stutter on an integrated GPU in heavy scenes. Auto adapts the bitrate to your Wi-Fi.</p>
+    </div>
+
+    <div class="card">
+      <h2>Your character</h2>
+      <div id="charBox"></div>
+      <div class="row"><button id="charReset">Reset to normal</button></div>
+      <p class="hint">Changes apply live in PC VR games. Height and reach add to the headset app's own settings.</p>
+    </div>
+
+    <div class="card">
+      <h2>Devices</h2>
+      <div class="devs" id="devs"><div class="none">Waiting for a headset…</div></div>
+    </div>
+  </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const PRESETS = { auto:{br:35,fps:72,res:100}, perf:{br:20,fps:72,res:70}, bal:{br:40,fps:72,res:85}, qual:{br:70,fps:90,res:100}, ultra:{br:120,fps:90,res:100} };
+let saved = {}; try { saved = JSON.parse(localStorage.arclink || '{}'); } catch {}
+if (saved.v !== 2) saved = {};                    // older versions defaulted to software AV1: start fresh on Auto
+let cfg = Object.assign({ v:2, preset:'auto', codec:'auto', deg:'maintain-framerate' }, PRESETS.auto, saved);
+const isAuto = () => cfg.preset === 'auto';
+// Which codecs this PC can encode in hardware (Arc: VP9 + H.265 through Media Foundation).
+const encCaps = {};
+const CODECS = ['H265','VP9','AV1','H264'];
+const mime = c => 'video/' + (c==='H264'?'h264':c==='H265'?'h265':c.toLowerCase());
+Promise.all(CODECS.map(c => navigator.mediaCapabilities.encodingInfo({type:'webrtc',video:{contentType:mime(c),width:2560,height:1344,bitrate:30e6,framerate:72}})
+  .then(i => encCaps[c] = i.supported ? (i.powerEfficient ? 'hw' : 'sw') : 'no').catch(() => encCaps[c] = 'no')));
+let stream = null, ws = null;
+const peers = new Map(); // id -> {pc, dc, info, pose, stats}
+let roster = [];
+let driver = null; // device whose head tracking feeds the ArcLink XR runtime
+// While a game runs, ArcLink XR streams it straight from the GPU encoder, so stop encoding the screen (audio keeps going).
+let gameOn = false;
+function screenVideo(on){
+  const vt = stream && stream.getVideoTracks()[0];
+  for (const p of peers.values()) { const s = p.pc.getSenders().find(x => x.track ? x.track.kind==='video' : x === p.vsender); if (s) { p.vsender = s; s.replaceTrack(on ? vt : null).catch(()=>{}); } }
+}
+const ICON = { vr:'🥽', phone:'📱', pc:'💻' };
+
+// ---------- UI ----------
+function syncUI(){
+  $('br').value=cfg.br; $('brO').textContent=cfg.br+' Mbps';
+  $('fps').value=cfg.fps; $('fpsO').textContent=cfg.fps;
+  $('res').value=cfg.res; $('resO').textContent=cfg.res+'%';
+  $('codec').value=cfg.codec; $('deg').value=cfg.deg;
+  document.querySelectorAll('#presets button').forEach(b=>b.classList.toggle('sel',b.dataset.p===cfg.preset));
+  try{ localStorage.arclink = JSON.stringify(cfg) }catch{}
+}
+document.querySelectorAll('#presets button').forEach(b=>b.onclick=()=>{ Object.assign(cfg,PRESETS[b.dataset.p],{preset:b.dataset.p}); syncUI(); applyAll(); sendQuality(); });
+// The game stream is encoded on the PC by ArcLink XR: tell the server (bitrate now, render size for the next game).
+function sendQuality(){ if(ws&&ws.readyState===1) ws.send(JSON.stringify({type:'quality',preset:cfg.preset||'auto'})); }
+for (const k of ['br','fps','res']) $(k).oninput=e=>{ cfg[k]=+e.target.value; cfg.preset=''; syncUI(); applyAll(); };
+$('codec').onchange=e=>{ cfg.codec=e.target.value; syncUI(); for (const id of peers.keys()) restartPeer(id); };
+$('deg').onchange=e=>{ cfg.deg=e.target.value; syncUI(); applyAll(); };
+syncUI();
+
+fetch('/api/info').then(r=>r.json()).then(({ips,port})=>{
+  $('urls').innerHTML = (ips.length?ips:['(no network found)']).map(ip=>`<div class="url">https://${ip}:${port}</div>`).join('');
+  $('apk').innerHTML = ips.length?`<b>https://${ips[0]}:${port}/ArcLink.apk</b>`:'';
+});
+
+// ---------- Your character ----------
+const CHAR = [ // key, label, min, max, normal, unit
+  ['height','Height',-100,100,0,' cm'], ['arm','Arm length',50,200,100,'%'], ['spread','Hands apart',-30,30,0,' cm'],
+  ['handUp','Hands up / down',-30,30,0,' cm'], ['handFwd','Hands forward',-30,30,0,' cm'], ['tilt','Hand tilt',-90,90,0,'°'],
+  ['smooth','Hand smoothing',0,100,30,'%'] ];
+let character = Object.fromEntries(CHAR.map(c => [c[0], c[4]]));
+$('charBox').innerHTML = CHAR.map(([k,n,min,max]) => `<label class="f">${n}<input type="range" id="c_${k}" min="${min}" max="${max}" step="1"><output id="o_${k}"></output></label>`).join('');
+function syncCharacter(){ for (const [k,,,,,u] of CHAR) { $('c_'+k).value = character[k]; $('o_'+k).textContent = character[k] + u; } }
+function sendCharacter(){ if (ws && ws.readyState===1) ws.send(JSON.stringify({ type:'character', value:character })); }
+for (const [k] of CHAR) $('c_'+k).oninput = e => { character[k] = +e.target.value; syncCharacter(); sendCharacter(); };
+$('charReset').onclick = () => { for (const c of CHAR) character[c[0]] = c[4]; syncCharacter(); sendCharacter(); };
+syncCharacter();
+
+// ---------- Capture ----------
+async function capture(auto){
+  try {
+    const s = await navigator.mediaDevices.getDisplayMedia({
+      video:{ frameRate:{ideal:cfg.fps,max:120}, width:{ideal:3840}, height:{ideal:2160}, cursor:'never' },
+      // games: video comes from the mirror window, sound from the runtime's loopback (window capture has no audio)
+      audio: $('audio').checked ? { echoCancellation:false, noiseSuppression:false, autoGainControl:false } : false,
+      selfBrowserSurface:'exclude', surfaceSwitching:'include', systemAudio:'include'
+    });
+    if (stream) stream.getTracks().forEach(t=>t.stop());
+    stream = s;
+    const v = s.getVideoTracks()[0];
+    v.contentHint = 'motion';           // tell the encoder to favour motion over text sharpness
+    v.onended = stopStream;
+    $('pv').srcObject = s; $('pvEmpty').hidden = true; $('stop').hidden = false;
+    for (const id of peers.keys()) restartPeer(id);
+    for (const c of roster) if (!c.native && !peers.has(c.id)) startPeer(c.id);
+    return 'capturing ' + (s.getVideoTracks()[0].label || 'source');
+  } catch(e){ console.warn(e); return 'failed: ' + e.message; }
+}
+$('pick').onclick = () => capture(false);
+// Called by the ArcLink server (through the browser's debug port) the moment a VR game starts.
+window.arcAutoCapture = async () => {
+  if (stream && stream.getVideoTracks()[0].readyState==='live') return 'already capturing';
+  if (actx) actx.resume();
+  return capture(true);
+};
+
+// ---------- Game audio (PCM from the XR runtime, played into a WebRTC track) ----------
+let actx=null, anode=null, gameAudio=null;
+const WORKLET = `class P extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(48000*2);this.r=0;this.w=0;
+ this.port.onmessage=e=>{const d=e.data,n=d.length,B=this.b,L=B.length;for(let i=0;i<n;i++){B[this.w]=d[i]/32768;this.w=(this.w+1)%L;}
+  let fill=(this.w-this.r+L)%L; if(fill>L*0.12) this.r=(this.w-Math.floor(L*0.02)*2+L)%L;}}   // >120ms behind: jump to ~40ms (no slow drift)
+ process(_,o){const l=o[0][0],r=o[0][1],B=this.b,L=B.length;for(let i=0;i<l.length;i++){if(this.r===this.w){l[i]=r[i]=0;continue;}
+  l[i]=B[this.r];r[i]=B[this.r+1];this.r=(this.r+2)%L;}return true;}}registerProcessor('p',P);`;
+async function feedAudio(buf){
+  const rate = new Uint32Array(buf,0,1)[0];
+  if (!actx){
+    actx = new AudioContext({sampleRate:rate, latencyHint:'interactive'});
+    await actx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET],{type:'text/javascript'})));
+    anode = new AudioWorkletNode(actx,'p',{outputChannelCount:[2]});
+    const dest = actx.createMediaStreamDestination(); anode.connect(dest);
+    gameAudio = dest.stream.getAudioTracks()[0];
+    for (const id of peers.keys()) restartPeer(id);
+  }
+  if (anode) anode.port.postMessage(new Int16Array(buf,4));
+}
+function stopStream(){
+  if (stream) stream.getTracks().forEach(t=>t.stop());
+  stream=null; $('pv').srcObject=null; $('pvEmpty').hidden=false; $('stop').hidden=true;
+  for (const id of [...peers.keys()]) closePeer(id);
+}
+$('stop').onclick = stopStream;
+
+// ---------- Headset microphone: voice from the Quest, played into the output device you pick ----------
+let mctx=null, mnode=null, micSink=localStorage.micSink||'', micLast=0, micPeak=0, micFrames=0;
+const MICW = `class M extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(48000);this.r=0;this.w=0;
+ this.port.onmessage=e=>{const d=e.data,B=this.b,L=B.length;for(let i=0;i<d.length;i++){B[this.w]=d[i]/32768;this.w=(this.w+1)%L;}
+  let f=(this.w-this.r+L)%L; if(f>L*0.15) this.r=(this.w-Math.floor(L*0.04)+L)%L;}}
+ process(_,o){const B=this.b,L=B.length,l=o[0][0],r=o[0][1];for(let i=0;i<l.length;i++){if(this.r===this.w){l[i]=0;if(r)r[i]=0;continue;}
+  l[i]=B[this.r];if(r)r[i]=l[i];this.r=(this.r+1)%L;}return true;}}registerProcessor('m',M);`;
+function slog(t){ try { ws.send(JSON.stringify({type:'log', msg:t})); } catch(e) {} }
+async function micStart(){
+  if (!micSink) { if (mctx) { mctx.close(); mctx=null; mnode=null; } return; }
+  if (!mctx) {
+    const c = mctx = new AudioContext({sampleRate:48000, latencyHint:'interactive'});
+    await c.audioWorklet.addModule(URL.createObjectURL(new Blob([MICW],{type:'text/javascript'})));
+    if (mctx !== c) return;
+    mnode = new AudioWorkletNode(c,'m',{outputChannelCount:[2]}); mnode.connect(c.destination);
+  }
+  let err = ''; try { await mctx.setSinkId(micSink==='default' ? '' : micSink); } catch(e) { err = String(e); }
+  mctx.resume();
+  slog('headset mic -> ' + ($('micOut').selectedOptions[0]||{}).text + (err ? ' FAILED: ' + err : '') + ' (' + mctx.state + ')');
+}
+let micNative=false;   // the server plays the voice itself: only show the level then
+function feedMic(buf){
+  const pcm = new Int16Array(buf.slice(4)); micFrames++; micLast = Date.now();
+  let p = 0; for (let i=0;i<pcm.length;i+=8) { const a = Math.abs(pcm[i]); if (a>p) p=a; } micPeak = Math.max(micPeak*0.7, p/32768);
+  if (micNative) { if (mctx) { mctx.close(); mctx=null; mnode=null; } return; }
+  if (micSink && !mctx) micStart(); else if (mctx && mctx.state === 'suspended') mctx.resume();
+  if (mnode) mnode.port.postMessage(pcm);
+}
+async function micDevices(ask){
+  if (ask) { try { const s = await navigator.mediaDevices.getUserMedia({audio:true}); s.getTracks().forEach(t=>t.stop()); } catch(e) {} }
+  const outs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind==='audiooutput' && d.label && d.deviceId!=='communications');
+  const sel = $('micOut'); sel.innerHTML = '<option value="">Off (not played on this PC)</option>' + outs.map(d => `<option value="${d.deviceId}">${d.label.replace(/[<>&]/g,'')}</option>`).join('');
+  const cab = outs.find(d => /CABLE Input/i.test(d.label)); if (ask) slog('sound devices: ' + outs.length + (cab ? ', virtual microphone found' : ', no virtual microphone'));   // the virtual microphone: use it without being asked
+  if (!micSink && cab) { micSink = localStorage.micSink = cab.deviceId; micStart(); }
+  sel.value = [...sel.options].some(o => o.value===micSink) ? micSink : '';
+  $('micPick').hidden = outs.length > 0;
+}
+window.addEventListener('load', () => {
+  micDevices(false);
+  $('micPick').onclick = () => micDevices(true);
+  $('micOut').onchange = e => { micSink = localStorage.micSink = e.target.value; micStart(); };
+  setInterval(() => {
+    const live = Date.now() - micLast < 1500;
+    $('micState').innerHTML = live ? `Hearing your headset microphone <span style="display:inline-block;vertical-align:middle;width:120px;height:8px;border-radius:4px;background:#ffffff22;margin-left:8px;overflow:hidden"><i style="display:block;height:100%;width:${Math.min(100,Math.round(micPeak*160))}%;background:var(--b)"></i></span>`
+      : 'No voice coming from the headset yet. In the headset, press the menu button, open Settings, set Microphone to <b>Send my voice to the PC</b>, then choose <b>Allow</b>.';
+    if (!live) micPeak = 0;
+  }, 300);
+});
+
+// ---------- Setup checklist: live checks, one-click fixes ----------
+function askSetup(){ if (ws && ws.readyState===1) { ws.send(JSON.stringify({type:'setup'})); ws.send(JSON.stringify({type:'installurl'})); } }
+setInterval(askSetup, 4000);
+let installMsg='';
+function renderSetup(s){
+  const row = (ok, title, okTxt, badTxt, btn) => `<div class="chk ${ok?'ok':''}"><i>${ok?'✓':'!'}</i><div><b>${title}</b><span>${ok?okTxt:badTxt}</span></div>${btn||''}</div>`;
+  if (s.cable && !micSink && !window.micAuto) { window.micAuto = 1; micDevices(true); }   // virtual microphone installed: start using it
+  const done = [s.runtime, s.quest, s.cable, s.autostart].filter(Boolean).length;
+  $('setup').innerHTML = `<div class="hint" style="margin-bottom:8px">${done===4?'All set. Put your headset on and play.':`${done} of 4 done`}${s.portable?' This is the portable copy, so use the buttons below to set things up.':''}</div>`
+   + row(s.runtime, 'PC VR games use ArcLink', 'Games launch straight into your headset.', 'Another VR runtime is active, so games won\'t reach the headset.', s.runtime?'':`<button class="pri" onclick="ws.send(JSON.stringify({type:'fixruntime'}))">Fix (asks for admin)</button>`)
+   + row(s.quest, 'Quest app connected', 'Your headset is linked.', (installMsg ? installMsg+'<br>' : '') + (s.installing ? 'Installing on your headset…'
+       : s.usb==='ready' ? 'Headset found on USB. Install or update the app with one click.'
+       : s.usb==='locked' ? 'Headset plugged in. Put it on and choose <b>Allow</b> on the USB debugging question.'
+       : 'Already installed? Open <b>ArcLink</b> on the Quest (in Library, under Unknown sources). Not installed? Plug the headset into this PC with USB and an Install button appears here. Nothing showing? Turn on <b>Developer Mode</b> in the Meta Horizon phone app (under Menu, Devices, your headset, Headset settings).'),
+       s.usb==='ready' && !s.installing ? `<button class="pri" onclick="installMsg='';ws.send(JSON.stringify({type:'installquest'}));askSetup()">Install on Quest</button>`
+       : s.usb==='noadb' && !s.installing ? `<button onclick="installMsg='Downloading the USB install tool from Google…';ws.send(JSON.stringify({type:'getadb'}));askSetup()">Get the USB installer</button>` : '')
+   + (s.quest && s.usb==='ready' && !s.installing ? `<div class="hint" style="margin-top:6px">${installMsg||''} <button onclick="installMsg='';ws.send(JSON.stringify({type:'installquest'}));askSetup()">Update the Quest app over USB</button></div>` : '')
+   + row(s.cable, 'Games can hear your headset microphone', 'VB-CABLE is installed. In the game or Discord, choose <b>CABLE Output</b> as the microphone. Windows may have made it your main microphone too: to get your normal one back outside VR, open Windows Settings, System, Sound and pick it under Input.', 'Needs VB-CABLE, a free virtual microphone from vb-audio.com.', s.cable?'':`<button class="pri" onclick="ws.send(JSON.stringify({type:'installcable'}))">Install (asks for admin)</button>`)
+   + row(s.autostart, 'Starts with Windows', 'ArcLink is ready whenever your PC is on.', 'Turn on so you never have to start it yourself.', `<button onclick="ws.send(JSON.stringify({type:'autostart',on:${!s.autostart}}))">${s.autostart?'Turn off':'Turn on'}</button>`);
+}
+
+// ---------- Mods ----------
+const modSend = m => ws && ws.readyState===1 && ws.send(JSON.stringify(m));
+function showTab(mods){ $('modsPage').hidden=!mods; $('mainPage').hidden=mods; $('tabMods').classList.toggle('sel',mods); $('tabMain').classList.toggle('sel',!mods); if(mods) modSend({type:'mods'}); }
+$('tabMain').onclick=()=>showTab(false); $('tabMods').onclick=()=>showTab(true);
+$('modRefresh').onclick=()=>modSend({type:'mods',refresh:true});
+$('modSave').onclick=()=>modSend({type:'modsource',url:$('modSrc').value});
+let modItems=[];
+function renderMods(m){
+  modItems=m.items;
+  if (document.activeElement!==$('modSrc')) $('modSrc').value=/^https:/.test(m.source)?m.source:'';
+  $('modMsg').textContent=[m.msg,m.error,/^https:/.test(m.source)?'':'Showing the sample catalog.'].filter(Boolean).join(' ');
+  let game='';
+  $('modList').innerHTML = modItems.map((x,i)=>`${x.g!==game?(game=x.g,`<h3>${esc(x.gn)}</h3>`):''}<div class="mod"><div><b>${esc(x.n)}${x.k==='pack'?' <span class="hint">mod pack</span>':''}</b><span class="hint">${esc(x.d)}</span></div><button data-i="${i}" class="${x.on?'':'pri'}" ${m.busy?'disabled':''}>${x.on?'Remove':'Install'}</button></div>`).join('')
+    || '<div class="none" style="margin-top:12px">No mods for your installed games.</div>';
+}
+$('modList').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; const x=modItems[b.dataset.i];
+  document.querySelectorAll('#modList button').forEach(n=>n.disabled=true);
+  modSend({type:'modaction',op:x.on?'remove':'install',game:x.g,[x.k]:x.id}); };
+
+// ---------- Signaling ----------
+function connect(){
+  ws = new WebSocket(`${location.protocol==="https:"?"wss":"ws"}://${location.host}`);
+  ws.onopen = () => { ws.send(JSON.stringify({type:'hello',role:'host'})); ws.send(JSON.stringify({type:'character'})); askSetup(); $('srvDot').classList.add('on'); $('srvTxt').textContent='Server online'; };
+  ws.onclose = () => { $('srvDot').classList.remove('on'); $('srvTxt').textContent='Reconnecting…'; setTimeout(connect,1500); };
+  ws.binaryType = 'arraybuffer';
+  ws.onmessage = async e => {
+    if (typeof e.data !== 'string') return new Uint32Array(e.data,0,1)[0]===0x3143494D ? feedMic(e.data) : feedAudio(e.data);
+    const m = JSON.parse(e.data);
+    if (m.type==='setup'){ renderSetup(m); return; }
+    if (m.type==='mods'){ renderMods(m); return; }
+    if (m.type==='modmsg'){ $('modMsg').textContent=m.msg; return; }
+    if (m.type==='character'){ character = m.value; syncCharacter(); return; }
+    if (m.type==='mic') micNative=m.native;
+    if (m.type==='installurl') $('instUrl').textContent=m.url;
+    if (m.type==='micpeak') { micPeak=Math.max(micPeak*0.7,m.p); micLast=Date.now(); micFrames++; }
+    if (m.type==='override') { $('qBr').value=String(m.value.mbps||0); $('qRes').value=String(m.value.res); }
+    if (m.type==='install'){ installMsg=(m.ok?'Done: ':'Problem: ')+m.msg; askSetup(); return; }
+    if (m.type==='xr'){ $('xrBanner').hidden=!m.active; $('xrApp').textContent=m.app; gameOn=!!m.active; screenVideo(!gameOn); return; }
+    if (m.type==='roster'){ roster=m.clients; renderDevs(); }
+    else if (m.type==='join'){ startPeer(m.id); }
+    else if (m.type==='vstat'){ vstat = m; }
+    else if (m.type==='leave') closePeer(m.id);
+    else if (m.type==='ready'){ if (stream) restartPeer(m.from); }
+    else if (m.type==='answer'){ const p=peers.get(m.from); if(p) await p.pc.setRemoteDescription(m.sdp); }
+    else if (m.type==='ice'){ const p=peers.get(m.from); if(p&&m.candidate) p.pc.addIceCandidate(m.candidate).catch(()=>{}); }
+    else if (m.type==='replaced'){ $('srvTxt').textContent='Opened in another tab'; ws.onclose=null; }
+  };
+}
+const sig = (to,m) => ws && ws.readyState===1 && ws.send(JSON.stringify({...m,to}));
+connect();
+
+// ---------- WebRTC ----------
+// Best codec for one device: hardware on both ends wins, then hardware encode, then anything both support.
+function pickCodec(id){
+  if (cfg.codec !== 'auto') return cfg.codec;
+  const dec = ((roster.find(r=>r.id===id)||{}).caps) || {};
+  const have = new Set(RTCRtpSender.getCapabilities('video').codecs.map(c=>c.mimeType.split('/')[1].toUpperCase()));
+  const score = c => !have.has(c) || encCaps[c]==='no' || (dec[c] && dec[c]==='no') ? -1
+    : (encCaps[c]==='hw'?4:0) + (dec[c]==='hw'?3:dec[c]==='sw'?0:1) + (c==='VP9'?0.5:c==='H265'?0.4:c==='AV1'?0.2:0);
+  const best = CODECS.map(c=>[c,score(c)]).filter(x=>x[1]>=0).sort((a,b)=>b[1]-a[1]);
+  return best.length ? best[0][0] : 'H264';
+}
+function codecOrder(id){
+  const caps = RTCRtpSender.getCapabilities('video').codecs;
+  const first = pickCodec(id);
+  const want = [first, ...CODECS.filter(c=>c!==first), 'VP8'];
+  const rank = c => { const i = want.findIndex(w=>c.mimeType.toUpperCase()==='VIDEO/'+w); return i<0?99:i; };
+  // within H264 prefer high profile + packetization-mode=1 (best for Arc QSV)
+  const h = c => /profile-level-id=64/.test(c.sdpFmtpLine||'')?0:1;
+  return [...caps].sort((a,b)=>rank(a)-rank(b) || h(a)-h(b));
+}
+const lastStart = new Map();
+async function startPeer(id){
+  lastStart.set(id, Date.now());
+  closePeer(id);
+  const pc = new RTCPeerConnection({ iceServers:[], bundlePolicy:'max-bundle' });
+  const p = { id, pc, dc:null, pose:null, last:null, kbps:0, fps:0, rtt:0, codec:'' };
+  peers.set(id,p);
+  const media = stream || new MediaStream();
+  const vt = stream && stream.getVideoTracks()[0];
+  const tr = vt ? pc.addTransceiver(vt,{ direction:'sendonly', streams:[media] }) : null;
+  p.want = pickCodec(id);
+  p.auto = { br: Math.min(cfg.br, 45/Math.sqrt(Math.max(1, roster.length))), scale: 1, bad: 0, good: 0, note: 'starting' };
+  try { tr && tr.setCodecPreferences(codecOrder(id)); } catch(e){ console.warn('codec pref',e) }
+  if (stream) for (const a of stream.getAudioTracks()) pc.addTransceiver(a,{direction:'sendonly',streams:[media]});
+  if (!(stream && stream.getAudioTracks().length) && gameAudio) pc.addTransceiver(gameAudio,{direction:'sendonly',streams:[media]});
+  // Unreliable, unordered channel for tracking data — stale poses are useless, never retransmit.
+  p.dc = pc.createDataChannel('pose',{ ordered:false, maxRetransmits:0 });
+  p.dc.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'stats') { p.cs = m; return; }        // headset's own decode report, used by Auto
+    p.pose = m;
+    if (!driver || !peers.has(driver)) driver = id;          // first device sending tracking drives PC VR
+    if (driver === id && ws && ws.readyState === 1) ws.send(JSON.stringify({ type:'pose', pose:p.pose }));
+  };
+  pc.onicecandidate = e => e.candidate && sig(id,{type:'ice',candidate:e.candidate});
+  pc.onconnectionstatechange = () => { renderDevs(); if (pc.connectionState==='connected' && gameOn) screenVideo(false); };
+  const offer = await pc.createOffer();
+  // ask for low-latency, high-bitrate start instead of the slow ramp-up
+  const startBr = isAuto() ? p.auto.br : cfg.br;
+  offer.sdp = offer.sdp.replace(/a=fmtp:(\d+) (.*)/g,(l,pt,f)=>/apt=/.test(f)?l:`a=fmtp:${pt} ${f};x-google-start-bitrate=${Math.round(startBr*600)};x-google-min-bitrate=${Math.round(startBr*150)}`);
+  await pc.setLocalDescription(offer);
+  sig(id,{type:'offer',sdp:pc.localDescription, cfg:{fps:cfg.fps}});
+  applyParams(p);
+}
+function restartPeer(id){ startPeer(id); }
+let vstat = null;
+function closePeer(id){ const p=peers.get(id); if(p){ p.pc.close(); peers.delete(id); } renderDevs(); }
+
+async function applyParams(p){
+  const s = p.pc.getSenders().find(s=>s.track&&s.track.kind==='video'); if(!s) return;
+  const prm = s.getParameters(); if(!prm.encodings||!prm.encodings.length) prm.encodings=[{}];
+  const share = Math.max(1, peers.size);         // split the bitrate budget between headsets on shared Wi-Fi
+  const auto = isAuto() && p.auto;
+  Object.assign(prm.encodings[0],{ maxBitrate: Math.round((auto ? p.auto.br : cfg.br/Math.sqrt(share))*1e6), maxFramerate: cfg.fps,
+    scaleResolutionDownBy: auto ? p.auto.scale : 100/cfg.res, priority:'high', networkPriority:'high' });
+  prm.degradationPreference = cfg.deg;
+  try { await s.setParameters(prm); } catch(e){ console.warn(e) }
+}
+function applyAll(){ for (const p of peers.values()) applyParams(p); }
+
+// ---------- Auto quality ----------
+// Every second: if the headset is falling behind (decoded fps low, frames dropped, packet loss, high latency) back off
+// bitrate, then resolution; when it has been smooth for a while, step back up. Encoder overload lowers resolution first.
+const hwRetries = new Map();   // per device, survives reconnects (no restart loops)
+function autoTune(p){
+  const a = p.auto; if (!a || !isAuto() || p.pc.connectionState !== 'connected') return;
+  a.age = (a.age||0) + 1;
+  // Chrome sometimes falls back to the software encoder (e.g. if frames stalled) and never goes back: restart to get the Arc again.
+  const want = p.codec ? p.codec.toUpperCase() : p.want;
+  if (a.age > 6 && encCaps[want] === 'hw' && p.hw === false && (hwRetries.get(p.id)||0) < 2) { hwRetries.set(p.id, (hwRetries.get(p.id)||0) + 1); a.note = 'reclaiming hardware encoder'; return restartPeer(p.id); }
+  const cs = p.cs || {}, sent = p.fps || 0;
+  if (a.age < 4 || !sent) return;                                   // let it settle first
+  // Back off only for problems lower settings can fix: the headset decoding slower than we send, dropped frames,
+  // packet loss on Wi-Fi, high latency, or the encoder itself running out of time.
+  const headsetBehind = cs.fps && cs.fps < sent * 0.85;
+  const network = cs.loss > 1.5 || p.rtt > 60;
+  const encSlow = p.limit === 'cpu';
+  const bad = headsetBehind || cs.dropped > 2 || network || encSlow;
+  if (bad) { a.good = 0; if (++a.bad >= 2) { a.bad = 0;
+      if (encSlow || headsetBehind || a.br <= 8) { a.scale = Math.min(2, +(a.scale*1.15).toFixed(2)); a.note = encSlow ? 'encoder busy: lowering resolution' : 'headset busy: lowering resolution'; }
+      else { a.br = Math.max(6, a.br*0.75); a.note = 'Wi-Fi struggling: lowering bitrate'; }
+      applyParams(p); } }
+  else { a.bad = 0; if (++a.good >= 4) { a.good = 0;
+      if (a.scale > 1) { a.scale = Math.max(1, +(a.scale/1.12).toFixed(2)); a.note = 'smooth: raising resolution'; }
+      else if (a.br < 60) { a.br = Math.min(60, a.br*1.12); a.note = 'smooth: raising bitrate'; }
+      else a.note = 'smooth at best quality'; applyParams(p); } }
+}
+
+// ---------- Watchdog: every device that's connected should be streaming; reconnect anything that dropped ----------
+setInterval(()=>{ for(const c of roster){ if (c.native) continue;   // the Quest app gets video straight from the encoder, no browser link needed
+  const p=peers.get(c.id); const st=p&&p.pc.connectionState;
+  const due = Date.now() - (lastStart.get(c.id)||0) > 15000;   // at most one reconnect per device every 15 s
+  if(due && (!p || st==='failed' || st==='closed' || (st==='disconnected' && (p.discAt=p.discAt||Date.now()) && Date.now()-p.discAt>4000))) startPeer(c.id); else if(p) p.discAt=st==='disconnected'?p.discAt:0; } },2000);
+
+// ---------- Stats ----------
+setInterval(async () => {
+  let tot=0, fps=0, enc='–';
+  for (const p of peers.values()){
+    const r = await p.pc.getStats();
+    r.forEach(s=>{
+      if (s.type==='outbound-rtp' && s.kind==='video'){
+        if (p.last){ p.kbps = (s.bytesSent-p.last.b)*8/((s.timestamp-p.last.t)); }
+        p.last={b:s.bytesSent,t:s.timestamp}; p.fps=s.framesPerSecond||0;
+        p.enc = (s.encoderImplementation||'') + (s.powerEfficientEncoder?' (HW)':'');
+        const c = r.get(s.codecId); if (c) p.codec=c.mimeType.split('/')[1];
+        p.res = s.frameWidth?`${s.frameWidth}×${s.frameHeight}`:'';
+        p.limit = s.qualityLimitationReason; p.hw = s.powerEfficientEncoder;
+      }
+      if (s.type==='candidate-pair' && s.nominated && s.state==='succeeded') p.rtt = (s.currentRoundTripTime||0)*1000;
+    });
+    tot+=p.kbps; fps=Math.max(fps,p.fps); if(p.codec) enc=p.codec+(p.hw?' · HW':'');
+    autoTune(p);
+  }
+  $('stDev').textContent=roster.length; $('stFps').textContent=peers.size?Math.round(fps):'–';
+  $('stBr').textContent=peers.size?(tot/1000).toFixed(1):'–'; $('stEnc').textContent=enc;
+  const ps=[...peers.values()].filter(p=>p.auto);
+  if (vstat && vstat.source) { $('autoInfo').innerHTML = `<b style="color:var(--b)">${vstat.source}</b> · Arc hardware H.264 · ${(vstat.bitrate/1e6).toFixed(0)} Mbps · ${vstat.fps} fps · ${vstat.viewers} watching<br><span class="hint">Auto lowers the bitrate the moment a headset's Wi-Fi falls behind, then creeps back up.</span>`; $('stFps').textContent=vstat.fps; $('stBr').textContent=(vstat.bitrate/1e6).toFixed(0); $('stEnc').textContent='H.264 · HW'; }
+  else $('autoInfo').innerHTML = !isAuto() ? '' : ps.length ? ps.map(p=>`${p.codec||p.want} ${p.hw?'<b style="color:var(--b)">HW encode</b>':'software encode'}${p.cs&&p.cs.hw?' · <b style="color:var(--b)">HW decode</b>':''} · ${p.auto.br.toFixed(0)} Mbps · ${Math.round(100/p.auto.scale)}% res · headset ${p.cs&&p.cs.fps?Math.round(p.cs.fps):'–'} fps · ${p.auto.note}`).join('<br>')
+    : 'Auto is on. It tunes itself once a headset is streaming.';
+  renderDevs();
+}, 1000);
+
+function renderDevs(){
+  if (!roster.length){ $('devs').innerHTML='<div class="none">Waiting for a headset…</div>'; return; }
+  $('devs').innerHTML = roster.map(c=>{
+    const p=peers.get(c.id); const st=c.native?'Quest app · connected directly':p?p.pc.connectionState:(stream?'starting':'pick a source first');
+    const pose=p&&p.pose? `head ${p.pose.h.p.map(v=>v.toFixed(2)).join(', ')}`:'';
+    return `<div class="dev"><div class="ic">${ICON[c.device]||'◉'}</div><div><div class="n">${esc(c.name)} <span class="s">· ${esc(c.ip)}</span></div>
+      <div class="s">${st}${p&&p.res?` · ${p.res} · ${Math.round(p.fps)} fps · ${(p.kbps/1000).toFixed(1)} Mbps · ${p.rtt.toFixed(0)} ms`:''}</div>
+      <div class="s">${pose}</div></div><div style="display:grid;gap:6px"><button onclick="driver='${c.id}';renderDevs()" class="${driver===c.id?'pri':''}" title="Use this device's head tracking for PC VR games">${driver===c.id?'Drives PC VR':'Use for PC VR'}</button><button onclick="restartPeer('${c.id}')">Reconnect</button></div></div>`;
+  }).join('');
+}
+const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+['qBr','qUp','qHud','qRes'].forEach(k=>$(k).onchange=()=>ws.send(JSON.stringify({type:'override',mbps:+$('qBr').value,upscale:+$('qUp').value,hud:+$('qHud').value,res:+$('qRes').value})));
+</script>
+</body>
+</html>

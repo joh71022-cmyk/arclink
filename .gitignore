@@ -1,0 +1,7 @@
+node_modules/
+cert.json
+*.keystore
+*.apk
+*.exe
+*.obj
+dist/

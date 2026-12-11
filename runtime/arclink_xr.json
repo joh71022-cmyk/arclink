@@ -1,0 +1,7 @@
+{
+  "file_format_version": "1.0.0",
+  "runtime": {
+    "name": "ArcLink XR",
+    "library_path": "./arclink_xr.dll"
+  }
+}

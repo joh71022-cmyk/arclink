@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "games": {
+    "620980": {
+      "name": "Beat Saber (example entries: replace the links and hashes)",
+      "bepinex": {
+        "url": "https://github.com/YOUR-NAME/YOUR-MODS/releases/download/v1/BepInEx_win_x64.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "mods": [
+        {
+          "id": "example-clock",
+          "name": "Example Clock",
+          "description": "Shows the time in the menu.",
+          "url": "https://github.com/YOUR-NAME/YOUR-MODS/releases/download/v1/ExampleClock.dll",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "install": "bepinex-plugin"
+        },
+        {
+          "id": "example-colours",
+          "name": "Example Colours",
+          "description": "New saber colours.",
+          "url": "https://github.com/YOUR-NAME/YOUR-MODS/releases/download/v1/ExampleColours.zip",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "install": "bepinex-plugin"
+        }
+      ],
+      "packs": [
+        {
+          "id": "starter",
+          "name": "Starter pack",
+          "description": "Clock and colours together.",
+          "mods": ["example-clock", "example-colours"]
+        }
+      ]
+    }
+  }
+}

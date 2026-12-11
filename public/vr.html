@@ -1,0 +1,729 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ArcLink</title>
+<style>
+:root{--bg:#000000;--line:#262626;--txt:#ffffff;--dim:#a0a0a0;--a:#ffffff;--b:#d0d0d0}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:16px/1.45 "Segoe UI",system-ui,sans-serif}
+body{display:grid;place-items:center;overflow-x:hidden}
+.box{width:min(600px,100% - 32px);margin:24px 0;padding:26px;border-radius:24px;background:#0d0d0d;border:1px solid var(--line);text-align:center}
+h1{margin:0 0 4px;font-size:28px}.sub{color:var(--dim);margin-bottom:18px}
+.status{display:inline-flex;gap:10px;align-items:center;padding:8px 16px;border-radius:99px;border:1px solid var(--line);margin-bottom:18px}
+.dot{width:10px;height:10px;border-radius:50%;background:#ffb547;box-shadow:0 0 10px #ffb547}.dot.ok{background:var(--b);box-shadow:0 0 12px var(--b)}
+.devs{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px}
+.devs button{display:grid;gap:6px;justify-items:center;padding:16px 8px}
+.devs svg{width:30px;height:30px}
+.lbl{font-size:12px;text-transform:uppercase;letter-spacing:1.3px;color:var(--dim);text-align:left;margin:4px 2px 8px}
+#vwrap{position:relative;width:100%;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:#000;margin-bottom:16px}
+#vid{width:100%;height:100%;object-fit:contain;display:block}
+.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px}
+button{font:inherit;color:var(--txt);border:1px solid var(--line);background:rgba(255,255,255,.06);padding:12px;border-radius:14px;cursor:pointer}
+button.sel{border-color:var(--a);background:#e9a23b30}
+.go{width:100%;padding:18px;font-size:20px;font-weight:600;background:var(--a);color:#000000;border:0}
+.go:disabled{opacity:.4}
+input[type=text]{font:inherit;width:100%;padding:12px;border-radius:12px;border:1px solid var(--line);background:#0008;color:var(--txt);margin-bottom:14px;text-align:center}
+.help{color:var(--dim);font-size:13px;margin-top:14px;text-align:left}
+.chk{display:flex;gap:8px;align-items:center;justify-content:center;margin-bottom:14px;color:var(--dim)}
+/* Fullscreen player for phone/computer */
+#player{position:fixed;inset:0;background:#000;display:none;z-index:9;touch-action:none}
+#player.on{display:block}
+#player video,#player canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#player .half{object-fit:cover;width:200%;max-width:none}
+#hud{position:absolute;top:max(12px,env(safe-area-inset-top));right:12px;display:flex;gap:8px;z-index:2;opacity:.25;transition:.2s}
+#hud:hover,#player.touched #hud{opacity:1}
+#hud button{padding:8px 12px;font-size:13px;background:#0009}
+#cbline{position:absolute;left:50%;top:0;bottom:0;width:2px;background:#333;display:none;z-index:1}
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>ArcLink</h1><div class="sub">Your PC, on any screen.</div>
+  <div class="status"><i class="dot" id="dot"></i><span id="st">Connecting to PC…</span></div>
+  <button class="go" id="go" disabled>Enter VR</button>
+  <div class="help" id="help"></div>
+  <div id="dl" hidden style="margin-top:16px;display:flex;flex-direction:column;gap:10px"></div>
+  <details style="margin-top:18px;text-align:left"><summary style="cursor:pointer;color:var(--dim)">Options</summary><div style="margin-top:14px">
+  <div class="lbl">This device is a</div>
+  <div class="devs" id="devs">
+    <button data-d="vr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 9a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3h-3l-2-3h-2l-2 3H6a3 3 0 0 1-3-3z"/></svg>VR headset</button>
+    <button data-d="phone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>Phone</button>
+    <button data-d="pc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Computer</button>
+  </div>
+  <input type="text" id="name" placeholder="Device name (e.g. Dad's Quest)">
+  <div id="vwrap" hidden><video id="vid" autoplay playsinline></video></div>
+  <div class="lbl">View</div>
+  <div class="modes" id="modes">
+    <button data-m="flat">Screen</button><button data-m="sbs">3D Screen (SBS)</button><button data-m="vr">PC VR (ArcLink XR)</button>
+    <button data-m="360">360°</button><button data-m="360sbs">360° 3D</button><button data-m="180sbs">180° 3D</button>
+  </div>
+  <label class="chk" id="cbRow"><input type="checkbox" id="cb"> Cardboard / phone-headset split view (uses the gyro)</label>
+  </div></details>
+</div>
+
+<div id="player"><canvas id="cv2"></canvas><div id="cbline"></div>
+  <div id="hud"><button id="hRec">Recentre</button><button id="hMode">Mode</button><button id="hExit">Exit</button></div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const store=(k,v)=>{try{ if(v===undefined) return localStorage[k]; localStorage[k]=v; }catch{}};
+const MODES=['flat','sbs','vr','360','360sbs','180sbs'];
+let mode=(store('alMode')||'flat').replace(/^vr$/,'flat'), cardboard=store('alCb')==='1', playing=false;
+// Guess the device type; the user can override.
+const guess = /OculusBrowser|Quest|Pico|Wolvic|VisionOS/i.test(navigator.userAgent)?'vr':(matchMedia('(pointer:coarse)').matches?'phone':'pc');
+let dev=store('alDev')||guess;
+// Downloads: the newest builds are copied here every time ArcLink is rebuilt (see build_all.bat)
+fetch('/downloads/info.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(i=>{ if(!i) return;
+  const vr=/OculusBrowser|Quest|Pico|Wolvic/i.test(navigator.userAgent), android=/Android/i.test(navigator.userAgent)&&!vr, el=$('dl'), a=(href,t,sub)=>`<a href="${href}" download style="display:block;padding:14px 18px;border-radius:14px;background:#0d0d0d;border:1px solid #262626;color:#ffffff;text-decoration:none;font-weight:600">${t}<div style="font-weight:400;font-size:.85em;opacity:.85;margin-top:3px">${sub}</div></a>`;
+  let h='';
+  if(vr) h=a('/ArcLink.apk','Download the Quest app (v'+i.apk+')','Then open it from the Files app to install. Developer Mode must be on.');
+  else if(android) h=a('/ArcLink-Phone.apk','Download the phone app','Then tap it in your downloads to install.');
+  else h=a('/downloads/ArcLink-Setup.exe','Download ArcLink for Windows (v'+i.app+')','Installer: sets everything up.')+a('/downloads/ArcLink-Portable.zip','Portable version','Unzip and run, nothing installed.');
+  el.innerHTML=h+`<div style="font-size:.8em;color:var(--dim)">Built ${new Date(i.built).toLocaleString()}</div>`; el.hidden=false; }).catch(()=>{});
+if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(ok&&!store('alDev')) setDev('vr'); }).catch(()=>{});
+$('name').value=store('alName')||'';
+const HELP={
+  vr:'You start in <b>ArcLink Home</b>: point at a game and pull the trigger to play. Games switch to full VR by themselves and you come back here when they close.',
+  phone:'Tap <b>Play</b> for fullscreen. Turn your phone to look around in 360° views, or drag. Tick Cardboard to drop the phone in a headset. Your head movement is sent to the PC for PC VR games.',
+  pc:'Click <b>Play</b> for fullscreen. Drag with the mouse to look around in 360° views, scroll to zoom. Press <b>Esc</b> to leave.'
+};
+function setDev(d){ dev=d; store('alDev',d);
+  document.querySelectorAll('#devs button').forEach(b=>b.classList.toggle('sel',b.dataset.d===d));
+  $('go').textContent=d==='vr'?'Enter VR':'Play'; $('cbRow').style.display=d==='phone'?'':'none'; $('help').innerHTML=HELP[d];
+  if(ws&&ws.readyState===1) sig({type:'device',device:d});
+}
+function setMode(m){ const was=mode; mode=m; if(m!=='vr') store('alMode',m);  document.querySelectorAll('#modes button').forEach(b=>b.classList.toggle('sel',b.dataset.m===m)); if(playing) layoutPlayer(); }
+document.querySelectorAll('#devs button').forEach(b=>b.onclick=()=>setDev(b.dataset.d));
+document.querySelectorAll('#modes button').forEach(b=>b.onclick=()=>setMode(b.dataset.m));
+$('cb').checked=cardboard; $('cb').onchange=()=>{cardboard=$('cb').checked;store('alCb',cardboard?'1':'0');};
+$('name').onchange=()=>{ store('alName',$('name').value); location.reload(); };
+const status=(t,ok)=>{ $('st').textContent=t; $('dot').classList.toggle('ok',!!ok); };
+
+// ---------------- Signaling + WebRTC ----------------
+let ws, pc, dc;
+const vid=$('vid');
+function connect(){
+  ws=new WebSocket(`${location.protocol==="https:"?"wss":"ws"}://${location.host}`);
+  ws.onopen=async()=>{ setTimeout(sendWant,300); ws.send(JSON.stringify({type:'hello',role:'client',device:dev,name:$('name').value||undefined,ua:navigator.userAgent.slice(0,80),caps:await decodeCaps()})); $('go').disabled=false; status('Connected to your PC',true); };
+  ws.onclose=()=>{ status('Lost PC – retrying…'); $('go').disabled=true; setTimeout(connect,1500); };
+  ws.binaryType='arraybuffer';
+  ws.onmessage=async e=>{
+    if(typeof e.data!=='string'){ const t=new Uint8Array(e.data,0,1)[0]; return t===0x41?onAudioPacket(e.data):onVideoPacket(e.data); }
+    const m=JSON.parse(e.data);
+    if(m.type==='welcome'){ status('Connected to your PC',true); setTimeout(()=>sig({type:'quality',preset:prefs.quality}),200); localPc=!!m.local; if(localPc) vid.muted=true; if(m.xr) onXr(m.xr); }
+    if(m.type==='xr') onXr(m);
+    if(m.type==='haptic') buzz(m.hand,m.amp,m.ms);
+    if(m.type==='vstat'){ vstat=m; if(xr) home.dirty=true; }
+    if(m.type==='host-left') status('PC dashboard closed');
+    if(m.type==='offer') await onOffer(m);
+    if(m.type==='ice' && pc && m.candidate) pc.addIceCandidate(m.candidate).catch(()=>{});
+  };
+}
+const sig=m=>ws&&ws.readyState===1&&ws.send(JSON.stringify(m));
+// ---- Controller vibration from the game ----
+function buzz(hand,amp,ms){
+  if(!xr) return;
+  for(const src of xr.inputSources){ if(src.handedness!==hand||!src.gamepad) continue; const g=src.gamepad;
+    try{ if(g.hapticActuators&&g.hapticActuators[0]) g.hapticActuators[0].pulse(amp,ms);
+         else if(g.vibrationActuator) g.vibrationActuator.playEffect('dual-rumble',{duration:ms,strongMagnitude:amp,weakMagnitude:amp}); }catch{} }
+}
+// ---- Game sound straight from the PC: [0x41][u32 rate][int16 L,R...] -> small jitter buffer (~40 ms) ----
+let actx=null, anode=null;
+const AWORKLET=`class P extends AudioWorkletProcessor{constructor(){super();this.L=48000*2;this.b=new Float32Array(this.L);this.r=0;this.w=0;this.started=false;
+ this.port.onmessage=e=>{const d=e.data,B=this.b,L=this.L;for(let i=0;i<d.length;i++){B[this.w]=d[i]/32768;this.w=(this.w+1)%L;}
+  const fill=(this.w-this.r+L)%L; if(fill>L*0.1) this.r=(this.w-Math.floor(L*0.02)*2+L)%L; if(fill>L*0.03) this.started=true;}}
+ process(_,o){const l=o[0][0],r=o[0][1],B=this.b,L=this.L;for(let i=0;i<l.length;i++){if(!this.started||this.r===this.w){l[i]=r[i]=0;if(this.r===this.w)this.started=false;continue;}
+  l[i]=B[this.r];r[i]=B[this.r+1];this.r=(this.r+2)%L;}return true;}}registerProcessor('p',P);`;
+async function onAudioPacket(buf){
+  if(localPc) return;
+  const rate=new DataView(buf).getUint32(1,true);
+  if(!actx){ actx=new AudioContext({sampleRate:rate,latencyHint:'interactive'});
+    await actx.audioWorklet.addModule(URL.createObjectURL(new Blob([AWORKLET],{type:'text/javascript'})));
+    anode=new AudioWorkletNode(actx,'p',{outputChannelCount:[2]}); anode.connect(actx.destination); vid.muted=true; }
+  if(actx.state!=='running') actx.resume().catch(()=>{});
+  if(anode) anode.port.postMessage(new Int16Array(buf.slice(5)));
+}
+// ---- Timewarp ----
+// Each game frame carries the head orientation + per-eye field of view it was rendered with (60 bytes).
+// We draw the eye picture as a big quad at that orientation, far away, centred on where the eye is NOW.
+// Turning your head is then instant and world-locked, no matter how old the frame is.
+const metaByTs=new Map(); let texMeta=null;
+const TW_DIST=50;
+function quatMat(x,y,z,w){ return new Float32Array([1-2*(y*y+z*z),2*(x*y+z*w),2*(x*z-y*w),0, 2*(x*y-z*w),1-2*(x*x+z*z),2*(y*z+x*w),0, 2*(x*z+y*w),2*(y*z-x*w),1-2*(x*x+y*y),0, 0,0,0,1]); }
+function timewarpModel(m,eye,pos){
+  const L=m[7+eye*4], R=m[8+eye*4], U=m[9+eye*4], D=m[10+eye*4], d=TW_DIST;
+  const place=new Float32Array([(R-L)*d,0,0,0, 0,(U-D)*d,0,0, 0,0,1,0, (L+R)/2*d,(U+D)/2*d,-d,1]);   // quad covering the render frustum at distance d
+  const T=new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, pos.x,pos.y,pos.z,1]);
+  return M.mul(M.mul(T,quatMat(m[0],m[1],m[2],m[3])),place);
+}
+// ---- Direct game video: H.264 from ArcLink XR, decoded in hardware (WebCodecs) and drawn straight into VR ----
+let vdec=null, vFrame=null, directOn=false, directLast=0, waitKey=true, vSize='';
+// Watch the PC whenever we're in VR or the fullscreen player. On the PC itself we stay silent (no echo loop).
+let localPc=false, frameSbs=false, frameW=16, frameH=9;
+const wantVideo=()=>!!xr||playing;
+function sendWant(){ sig({type:'wantvideo',on:wantVideo()}); }
+function resetDecoder(){ try{vdec&&vdec.close()}catch{} vdec=null; waitKey=true; }
+function onVideoPacket(buf){
+  if(!window.VideoDecoder||!wantVideo()) return;
+  const v=new DataView(buf), key=v.getUint8(1)&1, sbs=!!(v.getUint8(1)&2), w=v.getUint16(2,true), h=v.getUint16(4,true), n=v.getUint32(6,true);
+  if(vSize!==w+'x'+h){ vSize=w+'x'+h; resetDecoder(); }
+  if(!vdec){
+    vdec=new VideoDecoder({ output:f=>{ if(vFrame) vFrame.close(); vFrame=f; directOn=true; frameW=f.displayWidth; frameH=f.displayHeight; directLast=performance.now(); newFrame=true;
+        if(frameSbs&&mode!=='vr'&&!homeForced){ modeBeforeGame=mode; setMode('vr'); }
+        else if(!frameSbs&&mode==='vr'){ setMode(modeBeforeGame&&modeBeforeGame!=='vr'?modeBeforeGame:'flat'); } },
+      error:e=>{ console.warn('decoder',e); resetDecoder(); sig({type:'needkey'}); } });
+    vdec.configure({codec:'avc1.640034', codedWidth:w, codedHeight:h, hardwareAcceleration:'prefer-hardware', optimizeForLatency:true});
+  }
+  frameSbs=sbs;
+  if(waitKey&&!key) return;
+  waitKey=false;
+  if(vdec.decodeQueueSize>2){ waitKey=true; sig({type:'needkey'}); return; }   // falling behind: skip to the next keyframe
+  const hasMeta=!!(v.getUint8(1)&4), ts=n*13889;
+  if(hasMeta){ metaByTs.set(ts,new Float32Array(buf.slice(10,70))); if(metaByTs.size>30) metaByTs.delete(metaByTs.keys().next().value); }
+  try{ vdec.decode(new EncodedVideoChunk({type:key?'key':'delta', timestamp:ts, data:new Uint8Array(buf,hasMeta?70:10)})); }catch(e){ resetDecoder(); sig({type:'needkey'}); }
+}
+// Which codecs this device decodes in hardware, so the PC can pick one that won't stutter here.
+async function decodeCaps(){
+  const out={}, mime={H265:'video/h265',VP9:'video/vp9',AV1:'video/av1',H264:'video/h264'};
+  if(!navigator.mediaCapabilities) return out;
+  await Promise.all(Object.keys(mime).map(c=>navigator.mediaCapabilities.decodingInfo({type:'webrtc',video:{contentType:mime[c],width:2560,height:1344,bitrate:30e6,framerate:72}})
+    .then(i=>out[c]=i.supported?(i.powerEfficient?'hw':'sw'):'no').catch(()=>out[c]='no')));
+  return out;
+}
+// Tell the PC how smoothly we're really decoding (drives Auto quality).
+let lastIn=null;
+setInterval(async()=>{
+  if(!pc||!dc||dc.readyState!=='open') return;
+  let m=null; (await pc.getStats()).forEach(s=>{ if(s.type==='inbound-rtp'&&s.kind==='video') m=s; });
+  if(!m) return;
+  const d=lastIn||m, dt=(m.timestamp-d.timestamp)/1000||1;
+  const rep={type:'stats', fps:m.framesPerSecond||0, dropped:(m.framesDropped||0)-(d.framesDropped||0),
+    loss:((m.packetsLost-d.packetsLost)/Math.max(1,(m.packetsReceived-d.packetsReceived)+(m.packetsLost-d.packetsLost)))*100||0,
+    decodeMs:m.framesDecoded?+(m.totalDecodeTime/m.framesDecoded*1000).toFixed(1):0, hw:!!m.powerEfficientDecoder, dt};
+  lastIn=m; try{dc.send(JSON.stringify(rep));}catch{}
+},1000);
+let game={active:false,app:''}, modeBeforeGame=null, vstat=null, homeForced=false;
+function onXr(m){
+  const was=game.active; game={active:!!m.active,app:m.app||''};
+  if(game.active&&!was){ home.toast=game.app+' is running'; homeForced=false; }
+  if(!game.active&&was){ home.toast='Back in ArcLink Home'; ov.open=false; homeForced=false; }
+  home.dirty=true;
+}
+async function onOffer(m){
+  if(pc) pc.close();
+  pc=new RTCPeerConnection({iceServers:[]});
+  pc.ontrack=e=>{
+    try{ e.receiver.jitterBufferTarget=0; }catch{} try{ e.receiver.playoutDelayHint=0; }catch{}
+    if(vid.srcObject!==e.streams[0]) vid.srcObject=e.streams[0];
+    vid.play().catch(()=>{});
+  };
+  pc.ondatachannel=e=>{ dc=e.channel; };
+  pc.onicecandidate=e=>e.candidate&&sig({type:'ice',candidate:e.candidate});
+  pc.onconnectionstatechange=()=>{ const s=pc.connectionState; if(s==='connected') status('Connected · streaming',true); };
+  await pc.setRemoteDescription(m.sdp);
+  const ans=await pc.createAnswer(); await pc.setLocalDescription(ans);
+  sig({type:'answer',sdp:pc.localDescription});
+}
+setDev(dev); setMode(mode); connect();
+
+// ---------------- Math ----------------
+const M={
+  mul(a,b){const o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];return o;},
+  yawT(yaw,x,y,z,s){const c=Math.cos(yaw),n=Math.sin(yaw);return new Float32Array([c*s,0,-n*s,0, 0,s,0,0, n*s,0,c*s,0, x,y,z,1]);},
+  persp(fovy,asp,n,f){const t=1/Math.tan(fovy/2);return new Float32Array([t/asp,0,0,0, 0,t,0,0, 0,0,(f+n)/(n-f),-1, 0,0,2*f*n/(n-f),0]);},
+  // rotation matrix of quaternion q (x,y,z,w); used inverted (conjugate) for a view matrix
+  rotQ(x,y,z,w){return new Float32Array([1-2*(y*y+z*z),2*(x*y+z*w),2*(x*z-y*w),0, 2*(x*y-z*w),1-2*(x*x+z*z),2*(y*z+x*w),0, 2*(x*z+y*w),2*(y*z-x*w),1-2*(x*x+y*y),0, 0,0,0,1]);},
+};
+const Q={ mul(a,b){return[a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1],a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3],a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]];},
+  axis(x,y,z,a){const s=Math.sin(a/2);return[x*s,y*s,z*s,Math.cos(a/2)];},
+  // YXZ euler -> quaternion
+  eulerYXZ(x,y,z){const c1=Math.cos(x/2),c2=Math.cos(y/2),c3=Math.cos(z/2),s1=Math.sin(x/2),s2=Math.sin(y/2),s3=Math.sin(z/2);
+    return[s1*c2*c3+c1*s2*s3,c1*s2*c3-s1*c2*s3,c1*c2*s3-s1*s2*c3,c1*c2*c3+s1*s2*s3];} };
+
+// ---------------- Shared WebGL renderer ----------------
+const VS=`attribute vec3 p;uniform mat4 P,V,Mo;varying vec3 vp;void main(){vp=p;gl_Position=P*V*Mo*vec4(p,1.);}`;
+// kind 0 = quad, 1 = 360, 2 = 180. Per-eye UV window (o,s) handles side-by-side stereo.
+const FS=`precision highp float;varying vec3 vp;uniform sampler2D t;uniform int k;uniform vec2 o,s,px,ts;uniform float sh;uniform vec4 c;uniform vec3 ta,tb,tc,tg;
+void main(){vec2 uv;
+ if(k==3){gl_FragColor=c;return;}
+ if(k==4){vec2 g=vp.xy*40.;vec2 f=abs(fract(g)-.5);float l=smoothstep(.47,.5,max(f.x,f.y));float r=length(vp.xy)*2.;
+  gl_FragColor=vec4(mix(tc*1.5+vec3(.03,.035,.06),tg,l*(1.-r))+tb*.12*(1.-r),1.);return;}
+ if(k==5){vec3 d=normalize(vp);float h=d.y;vec3 top=ta,hor=tb,bot=tc;
+  gl_FragColor=vec4(h>0.?mix(hor,top,pow(h,.6)):mix(hor,bot,pow(-h,.3)),1.);return;}
+ if(k==6){gl_FragColor=texture2D(t,vec2(vp.x+.5,.5-vp.y));return;}
+ if(k==0){uv=vec2(vp.x+.5,.5-vp.y);}
+ else{vec3 d=normalize(vp);float lon=atan(d.x,-d.z),lat=asin(clamp(d.y,-1.,1.));
+  uv=vec2(k==1?lon/6.2831853+.5:lon/3.1415927+.5,.5-lat/3.1415927);
+  if(uv.x<0.||uv.x>1.){gl_FragColor=vec4(0,0,0,1);return;}}
+ vec2 q=o+uv*s; vec3 col;
+ if(k==0&&ts.x>0.){   // the stream is smaller than the headset panel: Catmull-Rom (5 taps) keeps edges crisp where bilinear goes soft
+  vec2 lo=o+.5/ts, hi=o+s-.5/ts, sp=q*ts, t1=floor(sp-.5)+.5, f=sp-t1;
+  vec2 w0=f*(-.5+f*(1.-.5*f)), w1=1.+f*f*(-2.5+1.5*f), w2=f*(.5+f*(2.-1.5*f)), w3=f*f*(-.5+.5*f), w12=w1+w2, off=w2/w12;
+  vec2 p0=clamp((t1-1.)/ts,lo,hi), p3=clamp((t1+2.)/ts,lo,hi), p12=clamp((t1+off)/ts,lo,hi);
+  col =texture2D(t,vec2(p12.x,p0.y)).rgb*(w12.x*w0.y);
+  col+=texture2D(t,vec2(p0.x,p12.y)).rgb*(w0.x*w12.y);
+  col+=texture2D(t,p12).rgb*(w12.x*w12.y);
+  col+=texture2D(t,vec2(p3.x,p12.y)).rgb*(w3.x*w12.y);
+  col+=texture2D(t,vec2(p12.x,p3.y)).rgb*(w12.x*w3.y);
+  col/=(w12.x*w0.y+w0.x*w12.y+w12.x*w12.y+w3.x*w12.y+w12.x*w3.y);
+  if(sh>0.){ vec3 n=texture2D(t,clamp(q+vec2(px.x,0.),lo,hi)).rgb+texture2D(t,clamp(q-vec2(px.x,0.),lo,hi)).rgb+texture2D(t,clamp(q+vec2(0.,px.y),lo,hi)).rgb+texture2D(t,clamp(q-vec2(0.,px.y),lo,hi)).rgb; col=clamp(col+sh*(col*4.-n),0.,1.); }
+ } else col=texture2D(t,q).rgb;
+ gl_FragColor=vec4(col,1.);}`;
+function makeGL(cv,xrc){
+  const gl=cv.getContext('webgl',{xrCompatible:xrc,antialias:false,alpha:false,depth:false,powerPreference:'high-performance',desynchronized:true});
+  const sh=(t,src)=>{const s=gl.createShader(t);gl.shaderSource(s,src);gl.compileShader(s);return s;};
+  const prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prog);gl.useProgram(prog);
+  const U={};for(const n of['P','V','Mo','t','k','o','s','c','px','ts','sh','ta','tb','tc','tg'])U[n]=gl.getUniformLocation(prog,n);
+  const buf=a=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(a),gl.STATIC_DRAW);return{b,n:a.length/3};};
+  const quad=buf([-.5,-.5,0, .5,-.5,0, .5,.5,0, -.5,-.5,0, .5,.5,0, -.5,.5,0]);
+  // Inward cube; the shader computes direction per pixel, so 12 triangles render a perfect sphere.
+  const c=[],f=[[0,1,2,3],[5,4,7,6],[4,0,3,7],[1,5,6,2],[3,2,6,7],[4,5,1,0]],v=[[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1],[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1]];
+  for(const q of f)for(const i of[q[0],q[2],q[1],q[0],q[3],q[2]])c.push(...v[i].map(x=>x*40));
+  const sphere=buf(c);
+  const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
+  for(const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,k,v);
+  gl.disable(gl.CULL_FACE);gl.disable(gl.DEPTH_TEST);
+  const pl=gl.getAttribLocation(prog,'p');gl.enableVertexAttribArray(pl);
+  const line=gl.createBuffer();
+  const ptex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,ptex);
+  for(const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,k,v);
+  return {gl,U,quad,sphere,tex,pl,line,ptex,fresh:true};
+}
+let newFrame=true;
+if(vid.requestVideoFrameCallback){ const f=()=>{newFrame=true;vid.requestVideoFrameCallback(f)}; vid.requestVideoFrameCallback(f); }
+// Upload the video to the GPU only when a new decoded frame exists — the biggest per-frame saving on weak GPUs.
+function upload(R){ const gl=R.gl; gl.bindTexture(gl.TEXTURE_2D,R.tex);
+  if(vFrame){ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,vFrame); texMeta=metaByTs.get(vFrame.timestamp)||null; vFrame.close(); vFrame=null; R.fresh=false; return; }
+  if(directOn&&performance.now()-directLast<3000) return;   // keep showing the last direct frame
+  if(vid.readyState>=2&&(newFrame||R.fresh||!vid.requestVideoFrameCallback)){ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,vid); newFrame=false; R.fresh=false; } }
+const isSphere=m=>m==='360'||m==='360sbs'||m==='180sbs';
+const isStereo=m=>m==='vr'?(!directOn||frameSbs):(m==='flat'?(directOn&&frameSbs):(m==='sbs'||m==='360sbs'||m==='180sbs'));
+// views: [{P,V,headPos:[x,y,z],vp:[x,y,w,h],right:bool}]
+function drawViews(R,views,anchorYaw,screenMo){
+  const gl=R.gl, g=isSphere(mode)?R.sphere:R.quad, st=isStereo(mode);
+  gl.bindBuffer(gl.ARRAY_BUFFER,g.b);gl.vertexAttribPointer(R.pl,3,gl.FLOAT,false,0,0);
+  gl.uniform1i(R.U.k, mode==='360'||mode==='360sbs'?1:mode==='180sbs'?2:0);
+  gl.uniform2f(R.U.px, directOn?1/frameW:0, directOn?1/frameH:0);
+  gl.uniform2f(R.U.ts, directOn?frameW:0, directOn?frameH:0); gl.uniform1f(R.U.sh, [0,.25,.5,.85][prefs.sharp]||0);
+  for(const v of views){
+    gl.viewport(...v.vp); gl.uniformMatrix4fv(R.U.P,false,v.P); gl.uniformMatrix4fv(R.U.V,false,v.V);
+    const Mo = g===R.sphere ? M.yawT(anchorYaw,...v.headPos,1) : (v.Mo||screenMo);
+    gl.uniformMatrix4fv(R.U.Mo,false,Mo);
+    if(st){ gl.uniform2f(R.U.o,v.right?.5:0,0); gl.uniform2f(R.U.s,.5,1); } else { gl.uniform2f(R.U.o,0,0); gl.uniform2f(R.U.s,1,1); }
+    gl.drawArrays(gl.TRIANGLES,0,g.n);
+  }
+}
+
+// ---------------- Pose upstream (feeds the ArcLink XR runtime on the PC) ----------------
+const r3=a=>[+a[0].toFixed(4),+a[1].toFixed(4),+a[2].toFixed(4)], r4=a=>a.map(v=>+v.toFixed(4));
+let lastSend=0;
+function sendPose(m){ const t=performance.now(); if(!ws||ws.readyState!==1||t-lastSend<11||ws.bufferedAmount>20000) return; lastSend=t; m.t=t; m.type='pose'; try{ws.send(JSON.stringify(m));}catch{} }
+const fovFromP=P=>[ (P[8]-1)/P[0], (P[8]+1)/P[0], (P[9]+1)/P[5], (P[9]-1)/P[5] ].map(v=>+v.toFixed(4)); // tan L,R,U,D
+
+$('go').onclick=()=>{ vid.muted=localPc||!!actx; if(actx) actx.resume(); vid.play().catch(()=>{}); if(dev==='vr') setMode(game.active?'vr':(mode==='vr'?'flat':mode)); dev==='vr'?enterXR():enterPlayer(); };
+
+// ================= VR headset (WebXR) =================
+let xr=null,XR,refSpace,anchor={x:0,y:1.6,z:0,yaw:0},dist=2.2,size=2.6,btnPrev={},recenterNext=true;
+async function enterXR(){
+  if(!navigator.xr||!(await navigator.xr.isSessionSupported('immersive-vr').catch(()=>false))){ alert('VR is not available in this browser. Pick Phone or Computer instead.'); return; }
+  if(!XR) XR=makeGL(document.createElement('canvas'),true);
+  xr=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']});
+  await XR.gl.makeXRCompatible();
+  const layer=new XRWebGLLayer(xr,XR.gl,{antialias:false,depth:false,framebufferScaleFactor:1.0});
+  try{ layer.fixedFoveation=1; }catch{}                      // fixed foveated rendering = free GPU time
+  xr.updateRenderState({baseLayer:layer});
+  try{ refSpace=await xr.requestReferenceSpace('local-floor'); }catch{ refSpace=await xr.requestReferenceSpace('local'); }
+  try{ const r=[...(xr.supportedFrameRates||[])].filter(r=>r<=90); if(r.length) xr.updateTargetFrameRate(Math.max(...r)); }catch{}
+  xr.addEventListener('end',()=>{xr=null; sendWant();});
+  sendWant();
+  recenterNext=true; XR.fresh=true; xr.requestAnimationFrame(xrFrame);
+}
+function recenter(t){ const q=t.orientation; anchor={x:t.position.x,y:t.position.y,z:t.position.z,yaw:Math.atan2(2*(q.w*q.y+q.x*q.z),1-2*(q.y*q.y+q.x*q.x))}; }
+function xrFrame(time,fr){
+  const s=fr.session; s.requestAnimationFrame(xrFrame);
+  const pose=fr.getViewerPose(refSpace); if(!pose) return;
+  if(recenterNext){recenter(pose.transform);recenterNext=false;}
+  xrInput(s);
+  const t=pose.transform, P0=pose.views[0].projectionMatrix;
+  const hq=t.orientation; lastHead={x:t.position.x,y:t.position.y,z:t.position.z,yaw:Math.atan2(2*(hq.w*hq.y+hq.x*hq.z),1-2*(hq.y*hq.y+hq.x*hq.x))};
+  const m={h:{p:r3([t.position.x,t.position.y,t.position.z]),q:r4([t.orientation.x,t.orientation.y,t.orientation.z,t.orientation.w])},c:{},fov:fovFromP(P0),ui:ov.open?1:0};
+  if(pose.views.length>1){ const a=pose.views[0].transform.position,b=pose.views[1].transform.position; m.ipd=+Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z).toFixed(4); }
+  for(const src of s.inputSources){
+    const sp=src.gripSpace&&fr.getPose(src.gripSpace,refSpace); if(!sp) continue; const gp=src.gamepad, T=sp.transform;
+    m.c[src.handedness]={p:r3([T.position.x,T.position.y,T.position.z]),q:r4([T.orientation.x,T.orientation.y,T.orientation.z,T.orientation.w]),ax:gp?[...gp.axes].map(v=>+v.toFixed(3)):[],b:gp?gp.buttons.map(b=>+b.value.toFixed(2)):[]};
+  }
+  sendPose(m);
+
+  const layer=s.renderState.baseLayer, gl=XR.gl;
+  gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);
+  gl.clearColor(0.02,0.02,0.04,1);gl.clear(gl.COLOR_BUFFER_BIT);
+  upload(XR);
+  const asp=directOn?(frameSbs?frameW/2:frameW)/frameH*(frameSbs?1:1):(vid.videoWidth||16)/(vid.videoHeight||9), ar=isStereo(mode)?asp/2:asp;
+  const inHome=mode==='flat'||mode==='sbs';
+  const sy=anchor.yaw+(inHome?-0.42:0);   // in Home the screen sits to the right of the library
+  const screenMo=M.mul(M.yawT(sy,anchor.x-Math.sin(sy)*dist,anchor.y+(inHome?0.25:0),anchor.z-Math.cos(sy)*dist,1),new Float32Array([size,0,0,0, 0,size/ar,0,0, 0,0,1,0, 0,0,0,1]));
+  home.screen = inHome&&directOn&&!frameSbs ? {a:sy,cx:anchor.x-Math.sin(sy)*dist,cy:anchor.y+0.25,cz:anchor.z-Math.cos(sy)*dist,w:size,h:size/ar} : null;
+  const views=pose.views.map((v,i)=>{ const vp=layer.getViewport(v), P=v.projectionMatrix, o={P,vp:[vp.x,vp.y,vp.width,vp.height],right:v.eye==='right'||(v.eye==='none'&&i===1),
+      V:v.transform.inverse.matrix, headPos:[v.transform.position.x,v.transform.position.y,v.transform.position.z]};
+    if(mode==='vr'&&texMeta){ o.Mo=timewarpModel(texMeta,o.right?1:0,v.transform.position); }
+    else if(mode==='vr'){ // no pose tag (old runtime): head-locked fallback
+      o.V=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
+      o.Mo=new Float32Array([2/P[0],0,0,0, 0,2/P[5],0,0, 0,0,1,0, P[8]/P[0],P[9]/P[5],-1,1]); }
+    return o; });
+  if(inHome){ homeRays(fr,s); drawHomeBack(views); } else if(ov.open) homeRays(fr,s);
+  if(!inHome||vid.readyState>=2||directOn) drawViews(XR,views,anchor.yaw,screenMo);
+  if(inHome||ov.open) drawHomeFront(views);
+}
+let sticksDown={}, holdStart=0, ovLatch=false, lastHead={x:0,y:1.6,z:0,yaw:0};
+const ov={open:false,a:0,cx:0,cy:0,cz:0,w:1.3,h:0.8125};
+function openOverlay(){ const h=lastHead, f=1.35; ov.a=h.yaw; ov.cx=h.x-Math.sin(h.yaw)*f; ov.cz=h.z-Math.cos(h.yaw)*f; ov.cy=h.y-0.05; ov.open=true; home.dirty=true; home.hover={left:-1,right:-1}; }
+function closeOverlay(){ ov.open=false; home.dirty=true; }
+function xrInput(s){
+  sticksDown={};
+  try{ xrInputInner(s); }finally{
+    const both=sticksDown.left&&sticksDown.right;
+    if(both&&mode==='vr'&&!ov.open){ holdStart=holdStart||performance.now(); if(!ovLatch&&performance.now()-holdStart>600){ ovLatch=true; openOverlay(); } }
+    else if(!both){ holdStart=0; ovLatch=false; }
+  }
+}
+function xrInputInner(s){
+  for(const src of s.inputSources){
+    const gp=src.gamepad; if(!gp) continue;
+    const h=src.handedness, ax=gp.axes, b=gp.buttons, prev=btnPrev[h]||[];
+    // In PC VR mode the sticks/buttons belong to the game, so don't steal them.
+    if(mode!=='vr'&&h==='right'&&ax.length>=4&&!(home.onScreen&&home.onScreen.right)){ dist=Math.min(10,Math.max(.6,dist-ax[3]*.03)); size=Math.min(12,Math.max(.6,size+ax[2]*.03)); }
+    const down=i=>b[i]&&b[i].pressed&&!prev[i];
+    if(ov.open){ if(down(0)) homeClick(h); if(down(4)||down(5)) closeOverlay(); btnPrev[h]=b.map(x=>x.pressed); continue; }   // the menu owns the controllers
+    if(mode!=='vr'){ if(down(0)&&!homeClick(h)) recenterNext=true;
+      const os=home.onScreen&&home.onScreen[h];
+      if(os&&b[4]&&b[4].pressed!==!!prev[4]) sig({type:'mouse',x:os.u,y:os.v,b:b[4].pressed?2:0});   // A = right click
+      if(down(5)) s.end(); }
+    else if(b[3]&&b[3].pressed) sticksDown[h]=true;
+    btnPrev[h]=b.map(x=>x.pressed);
+  }
+}
+
+// ================= ArcLink Home (VR lobby + game launcher) =================
+const THEMES={
+  midnight:{name:'Ember',    top:[.02,.03,.03], hor:[.35,.22,.07], bot:[.02,.03,.02], grid:[.9,.62,.22], accent:'#e9a23b'},
+  sunset:  {name:'Sunset',   top:[.10,.03,.12], hor:[.95,.42,.25], bot:[.05,.02,.03], grid:[1,.45,.35], accent:'#ff7a59'},
+  aurora:  {name:'Aurora',   top:[.01,.05,.07], hor:[.10,.55,.45], bot:[.01,.03,.03], grid:[.2,1,.75], accent:'#6fbf8e'},
+  ocean:   {name:'Ocean',    top:[.01,.04,.10], hor:[.10,.35,.70], bot:[.01,.02,.05], grid:[.3,.65,1], accent:'#3fa9ff'},
+  void:    {name:'Void',     top:[0,0,0],       hor:[.12,.12,.14], bot:[0,0,0],       grid:[.55,.55,.6], accent:'#d6d8e6'},
+};
+let prefs={theme:'midnight', filter:'vr', size:2.6, dist:2.2, quality:'auto', sharp:2};
+try{ Object.assign(prefs, JSON.parse(localStorage.alHome||'{}')); }catch{}
+const savePrefs=()=>{ try{ localStorage.alHome=JSON.stringify(prefs); }catch{} };
+if(!THEMES[prefs.theme]) prefs.theme='midnight';
+size=prefs.size; dist=prefs.dist;
+const home={onScreen:{},screen:null,mouse:{u:0,v:0,b:0,t:0,w:0},games:[],art:{},page:0,tab:'library',hover:{left:-1,right:-1},items:[],dirty:true,toast:'',rays:{},hits:{},cv:document.createElement('canvas')};
+home.cv.width=1600; home.cv.height=1000;
+const PANEL={yaw:0.38,dist:1.75,w:1.8,h:1.125,y:-0.18};   // launcher: slightly left of forward, a little below eye height
+fetch('/api/games').then(r=>r.json()).then(d=>{ home.games=d.games||[]; if(d.xr) onXr(d.xr);
+  for(const g of home.games.slice(0,60)){ const im=new Image(); im.onload=()=>{home.dirty=true}; im.src='/api/art/'+g.id; home.art[g.id]=im; }
+  home.dirty=true; }).catch(()=>{});
+setInterval(()=>{ home.dirty=true; },30000);   // keep the clock fresh
+function panelPose(){ if(ov.open) return {a:ov.a,cx:ov.cx,cy:ov.cy,cz:ov.cz,w:ov.w,h:ov.h}; const a=anchor.yaw+PANEL.yaw; return {a,cx:anchor.x-Math.sin(a)*PANEL.dist,cy:anchor.y+PANEL.y,cz:anchor.z-Math.cos(a)*PANEL.dist,w:PANEL.w,h:PANEL.h}; }
+function rr(x,c,X,Y,W,H,R){ x.beginPath(); x.moveTo(X+R,Y); x.arcTo(X+W,Y,X+W,Y+H,R); x.arcTo(X+W,Y+H,X,Y+H,R); x.arcTo(X,Y+H,X,Y,R); x.arcTo(X,Y,X+W,Y,R); x.closePath(); x.fillStyle=c; x.fill(); }
+function strokeRR(x,c,X,Y,W,H,R,lw){ x.beginPath(); x.moveTo(X+R,Y); x.arcTo(X+W,Y,X+W,Y+H,R); x.arcTo(X+W,Y+H,X,Y+H,R); x.arcTo(X,Y+H,X,Y,R); x.arcTo(X,Y,X+W,Y,R); x.closePath(); x.strokeStyle=c; x.lineWidth=lw; x.stroke(); }
+function cover(x,im,X,Y,W,H){ if(im&&im.complete&&im.naturalWidth){ const s=Math.max(W/im.naturalWidth,H/im.naturalHeight); x.drawImage(im,X+(W-im.naturalWidth*s)/2,Y+(H-im.naturalHeight*s)/2,im.naturalWidth*s,im.naturalHeight*s); return true; } return false; }
+const F=(w,s)=>`${w} ${s}px "Segoe UI", system-ui, sans-serif`;
+function fit(x,t,maxW){ if(x.measureText(t).width<=maxW) return t; while(t.length>1&&x.measureText(t+'…').width>maxW) t=t.slice(0,-1); return t+'…'; }
+
+function paintHome(){
+  const x=home.cv.getContext('2d'), W=1600, H=1000, items=[]; home.items=items;
+  const T=THEMES[prefs.theme], A=T.accent;
+  const hov=i=>home.hover.left===i||home.hover.right===i;
+  const hit=(X,Y,w,h,act)=>{ items.push({X,Y,W:w,H:h,act}); return items.length-1; };
+  x.clearRect(0,0,W,H);
+  if(ov.open){ paintOverlay(x,W,H,A,hov,hit); home.dirty=false; return; }
+  // glass card
+  rr(x,'rgba(22,29,26,.95)',0,0,W,H,44);
+  strokeRR(x,'rgba(255,255,255,.08)',1,1,W-2,H-2,44,2);
+  // ---------- sidebar ----------
+  rr(x,'rgba(255,255,255,.035)',24,24,300,H-48,30);
+  rr(x,A,56,60,56,56,16);
+  x.fillStyle='#fff'; x.font=F(800,30); x.fillText('◉',70,99);
+  x.fillStyle='#e8efe9'; x.font=F(700,34); x.fillText('ArcLink',128,100);
+  const nav=[['library','Library','▦'],['settings','Settings','⚙']];
+  nav.forEach(([id,label,ic],k)=>{ const Y=170+k*84, i=hit(44,Y,260,68,()=>{home.tab=id}); const on=home.tab===id;
+    rr(x,on?A+'33':(hov(i)?'rgba(255,255,255,.07)':'transparent'),44,Y,260,68,20);
+    if(on) rr(x,A,44,Y+16,6,36,3);
+    x.fillStyle=on?'#fff':'#a4b2a9'; x.font=F(600,28); x.fillText(ic,72,Y+45); x.fillText(label,116,Y+45); });
+  // status card
+  const sY=H-250; rr(x,'rgba(255,255,255,.05)',44,sY,260,170,22);
+  const online=ws&&ws.readyState===1;
+  x.fillStyle=online?'#6fbf8e':'#ffb547'; x.beginPath(); x.arc(70,sY+38,8,0,7); x.fill();
+  x.fillStyle='#dbe4dd'; x.font=F(600,22); x.fillText(online?'PC connected':'Connecting…',90,sY+46);
+  x.fillStyle=game.active?'#6fbf8e':'#93a39a'; x.font=F(500,20); x.fillText(fit(x,game.active?game.app:'No game running',220),64,sY+88);
+  const now=new Date(); x.fillStyle='#e8efe9'; x.font=F(300,44); x.fillText(now.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}),64,sY+146);
+  // ---------- main ----------
+  const MX=356, MW=W-MX-40;
+  x.fillStyle='#e8efe9'; x.font=F(700,46); x.fillText(home.tab==='library'?'Library':'Settings',MX,104);
+  if(home.toast){ x.font=F(500,22); const tw=x.measureText(home.toast).width+40; rr(x,A+'2e',W-40-tw,66,tw,48,24); x.fillStyle='#fff'; x.fillText(home.toast,W-20-tw,98); }
+  if(home.tab==='library') paintLibrary(x,MX,MW,H,A,hov,hit); else paintSettings(x,MX,MW,H,A,hov,hit);
+  home.dirty=false;
+}
+
+const QCHIPS=[['perf','Smooth'],['bal','Balanced'],['auto','Auto'],['qual','Sharp text'],['ultra','Ultra']];
+function wrapText(x,t,maxW){ const out=[]; let line=''; for(const w of t.split(' ')){ const tt=line?line+' '+w:w; if(x.measureText(tt).width>maxW&&line){ out.push(line); line=w; } else line=tt; } if(line) out.push(line); return out; }
+function pickQuality(id,label){ prefs.quality=id; savePrefs(); sig({type:'quality',preset:id}); home.toast='Quality: '+label+' (applying…)'; home.dirty=true; }
+function statsBlock(x,X,Y,W,big){
+  const v=vstat, sc=big?1.25:1, lvl={ok:'#6fbf8e',warn:'#ffb547',bad:'#ff5d7a',idle:'#93a39a'};
+  if(!v){ x.fillStyle='#93a39a'; x.font=F(500,22*sc); x.fillText('Waiting for stream statistics…',X,Y+30); return; }
+  const vd=v.verdict||{level:'idle',headline:'',detail:''};
+  x.fillStyle='#dbe4dd'; x.font=F(600,24*sc);
+  x.fillText(v.w?`Stream ${v.w}×${v.h} · ${v.mbps.toFixed(0)} Mbps now (limit ${(v.ceiling/1e6).toFixed(0)}) · ${v.encFps.toFixed(0)} fps`:`${v.source||'Idle'} · ${v.mbps.toFixed(0)} Mbps`,X,Y+28);
+  x.fillStyle=lvl[vd.level]||'#93a39a'; x.font=F(700,26*sc); x.fillText(fit(x,vd.headline,W),X,Y+70*sc);
+  x.fillStyle='#a4b2a9'; x.font=F(500,21*sc); wrapText(x,vd.detail,W).slice(0,3).forEach((l,i)=>x.fillText(l,X,Y+(70+30*(i+1))*sc));
+  x.fillStyle='#74857b'; x.font=F(500,19*sc); x.fillText(`GPU 3D ${v.gpu.d3}% · video engine ${v.gpu.enc}% · Wi-Fi backlog ${v.backlog} ms · encoder ${v.qvs}${v.lowPower?' · low-power':' · full-power'}`,X,Y+(70+30*4)*sc);
+  if(v.gpu.top&&v.gpu.top.length){ x.fillStyle='#93a39a'; x.font=F(500,19*sc); x.fillText(fit(x,'Using your graphics chip: '+v.gpu.top.slice(0,5).map(t=>t.name+' '+t.pct+'%').join(' · '),W),X,Y+(70+30*5)*sc); }
+}
+function paintOverlay(x,W,H,A,hov,hit){
+  const g=x.createLinearGradient(0,0,0,H); g.addColorStop(0,'rgba(18,20,38,.97)'); g.addColorStop(1,'rgba(8,9,20,.98)'); rr(x,g,0,0,W,H,70);
+  strokeRR(x,A,4,4,W-8,H-8,66,6);
+  x.fillStyle='#e8efe9'; x.font=F(800,68); x.fillText('ArcLink menu',70,118);
+  x.fillStyle='#93a39a'; x.font=F(500,30); x.fillText(game.active?'Playing '+game.app+' · the game is paused to your controllers':'No game running',70,168);
+  if(home.toast){ x.font=F(600,28); const tw=x.measureText(home.toast).width+44; rr(x,A+'33',W-70-tw,70,tw,60,30); x.fillStyle='#fff'; x.fillText(home.toast,W-48-tw,110); }
+  const acts=[['Resume',A,()=>closeOverlay()],['ArcLink Home','rgba(255,255,255,.14)',()=>{ closeOverlay(); homeForced=true; setMode('flat'); }],['Quit game','rgba(255,93,122,.9)',()=>{ sig({type:'quitgame'}); closeOverlay(); home.toast='Closing the game…'; }]];
+  const bw=(W-140-60)/3;
+  acts.forEach(([label,col,act],k)=>{ const X=70+k*(bw+30), Y=215, i=hit(X,Y,bw,150,act); rr(x,hov(i)?'#fff':col,X,Y,bw,150,40);
+    x.fillStyle=hov(i)?'#111':'#fff'; x.font=F(700,48); x.textAlign='center'; x.fillText(label,X+bw/2,Y+94); x.textAlign='left'; });
+  x.fillStyle='#e8efe9'; x.font=F(700,38); x.fillText('Stream quality',70,452);
+  const cur=vstat?vstat.preset:prefs.quality, qw=(W-140-80)/5;
+  QCHIPS.forEach(([id,label],k)=>{ const X=70+k*(qw+20), Y=480, i=hit(X,Y,qw,104,()=>pickQuality(id,label)), on=cur===id;
+    rr(x,on?A:(hov(i)?'rgba(255,255,255,.2)':'rgba(255,255,255,.08)'),X,Y,qw,104,52); x.fillStyle=on?'#fff':'#d4d7ec'; x.font=F(700,36); x.textAlign='center'; x.fillText(label,X+qw/2,Y+66); x.textAlign='left'; });
+  rr(x,'rgba(255,255,255,.05)',70,620,W-140,300,36);
+  statsBlock(x,110,640,W-220,true);
+  x.fillStyle='#74857b'; x.font=F(500,24); x.fillText('Press B or Y to close · hold both thumbsticks to open this menu any time',70,H-34);
+}
+function paintLibrary(x,MX,MW,H,A,hov,hit){
+  let Y=140;
+  // now playing
+  if(game.active){
+    const gm=home.games.find(g=>g.name===game.app)||{};
+    rr(x,'rgba(255,255,255,.05)',MX,Y,MW,170,26);
+    x.save(); x.beginPath(); x.rect(MX,Y,360,170); x.clip(); if(!cover(x,home.art[gm.id],MX,Y,360,170)){ x.fillStyle=A; x.fillRect(MX,Y,360,170); } x.restore();
+    x.fillStyle='#93a39a'; x.font=F(600,18); x.fillText('NOW PLAYING',MX+392,Y+46);
+    x.fillStyle='#fff'; x.font=F(700,34); x.fillText(fit(x,game.app,MW-760),MX+392,Y+90);
+    const b1=hit(MX+MW-360,Y+55,160,60,()=>{homeForced=false;setMode('vr')}), b2=hit(MX+MW-184,Y+55,160,60,()=>{ sig({type:'quitgame'}); home.toast='Closing the game…'; });
+    rr(x,hov(b1)?'#fff':A,MX+MW-360,Y+55,160,60,30); x.fillStyle=hov(b1)?'#111':'#fff'; x.font=F(700,22); x.textAlign='center'; x.fillText('Resume',MX+MW-280,Y+93);
+    rr(x,hov(b2)?'#ff5d7a':'rgba(255,93,122,.18)',MX+MW-184,Y+55,160,60,30); x.fillStyle='#fff'; x.fillText('Quit game',MX+MW-104,Y+93); x.textAlign='left';
+    Y+=200;
+  }
+  // filter chips
+  const chips=[['vr','VR games'],['all','All games']]; let cx=MX;
+  chips.forEach(([id,label])=>{ x.font=F(600,22); const w=x.measureText(label).width+48, i=hit(cx,Y,w,52,()=>{prefs.filter=id; home.page=0; savePrefs();}), on=prefs.filter===id;
+    rr(x,on?A:(hov(i)?'rgba(255,255,255,.12)':'rgba(255,255,255,.06)'),cx,Y,w,52,26); x.fillStyle=on?'#000000':'#c9d3cc'; x.fillText(label,cx+24,Y+34); cx+=w+14; });
+  const list=home.games.filter(g=>prefs.filter==='all'||g.vr);
+  x.fillStyle='#74857b'; x.font=F(500,20); x.fillText(`${list.length} game${list.length===1?'':'s'}`,cx+10,Y+34);
+  Y+=80;
+  // grid
+  const cols=3, rows=game.active?1:2, per=cols*rows, GAP=26, TW=(MW-GAP*(cols-1))/cols, TH=Math.round(TW*215/460)+64;
+  const pages=Math.max(1,Math.ceil(list.length/per)); home.page=Math.min(home.page,pages-1);
+  list.slice(home.page*per,home.page*per+per).forEach((gm,j)=>{
+    const X=MX+(j%cols)*(TW+GAP), YY=Y+Math.floor(j/cols)*(TH+GAP), i=hit(X,YY,TW,TH,()=>launch(gm)), h=hov(i);
+    rr(x,h?'rgba(255,255,255,.12)':'rgba(255,255,255,.05)',X,YY,TW,TH,22);
+    x.save(); x.beginPath(); x.moveTo(X+22,YY); x.arcTo(X+TW,YY,X+TW,YY+TH,22); x.lineTo(X+TW,YY+TH-64); x.lineTo(X,YY+TH-64); x.arcTo(X,YY,X+TW,YY,22); x.closePath(); x.clip();
+    if(!cover(x,home.art[gm.id],X,YY,TW,TH-64)){ x.fillStyle='#2a3830'; x.fillRect(X,YY,TW,TH-64); }
+    x.restore();
+    if(h) strokeRR(x,A,X-2,YY-2,TW+4,TH+4,24,4);
+    x.fillStyle='#e8efe9'; x.font=F(600,24); x.fillText(fit(x,gm.name,TW-110),X+20,YY+TH-24);
+    if(gm.vr){ rr(x,'#6fbf8e',X+TW-74,YY+TH-48,56,32,16); x.fillStyle='#0d1f15'; x.font=F(800,18); x.fillText('VR',X+TW-60,YY+TH-26); }
+    if(h){ rr(x,'rgba(0,0,0,.55)',X+TW/2-60,YY+(TH-64)/2-30,120,60,30); x.fillStyle='#fff'; x.font=F(700,24); x.textAlign='center'; x.fillText('Play',X+TW/2,YY+(TH-64)/2+9); x.textAlign='left'; }
+  });
+  if(!list.length){ x.fillStyle='#93a39a'; x.font=F(500,28); x.fillText(prefs.filter==='vr'?'No VR games found. Switch to "All games".':'No Steam games found on this PC.',MX,Y+60); }
+  // paging
+  if(pages>1){ const PY=H-96;
+    const p1=hit(MX+MW-250,PY,110,60,()=>{home.page=Math.max(0,home.page-1)}), p2=hit(MX+MW-120,PY,110,60,()=>{home.page=Math.min(pages-1,home.page+1)});
+    rr(x,hov(p1)?A:'rgba(255,255,255,.07)',MX+MW-250,PY,110,60,30); rr(x,hov(p2)?A:'rgba(255,255,255,.07)',MX+MW-120,PY,110,60,30);
+    x.fillStyle='#fff'; x.font=F(700,26); x.textAlign='center'; x.fillText('‹',MX+MW-195,PY+40); x.fillText('›',MX+MW-65,PY+40);
+    x.fillStyle='#93a39a'; x.font=F(500,22); x.fillText(`${home.page+1} / ${pages}`,MX+MW-330,PY+38); x.textAlign='left'; }
+}
+
+function paintSettings(x,MX,MW,H,A,hov,hit){
+  let Y=150;
+  const section=(title,sub)=>{ x.fillStyle='#e8efe9'; x.font=F(700,28); x.fillText(title,MX,Y+30); x.fillStyle='#85968c'; x.font=F(500,20); x.fillText(sub,MX,Y+60); Y+=84; };
+  const chip=(label,X,w,on,act)=>{ const i=hit(X,Y,w,58,act); rr(x,on?A:(hov(i)?'rgba(255,255,255,.12)':'rgba(255,255,255,.06)'),X,Y,w,58,29);
+    x.fillStyle=on?'#000000':'#c9d3cc'; x.font=F(600,22); x.textAlign='center'; x.fillText(label,X+w/2,Y+37); x.textAlign='left'; };
+  // quality
+  section('Stream quality','Bitrate changes now · render sharpness applies when the next game starts');
+  const curQ=vstat?vstat.preset:prefs.quality, qw=(MW-4*14)/5;
+  QCHIPS.forEach(([id,label],k)=>chip(label,MX+k*(qw+14),qw,curQ===id,()=>pickQuality(id,label)));
+  rr(x,'rgba(255,255,255,.04)',MX,Y+72,MW,160,24); statsBlock(x,MX+24,Y+84,MW-48,false);
+  Y+=250;
+  // theme
+  section('Environment','The world around you in ArcLink Home');
+  const keys=Object.keys(THEMES), tw=(MW-4*14)/5;
+  keys.forEach((id,k)=>{ const t=THEMES[id], X=MX+k*(tw+14), i=hit(X,Y,tw,96,()=>{prefs.theme=id; savePrefs();}), on=prefs.theme===id;
+    const gg=x.createLinearGradient(X,Y,X,Y+96); const c=a=>`rgb(${a.map(v=>Math.round(v*255)).join(',')})`; gg.addColorStop(0,c(t.top)); gg.addColorStop(.6,c(t.hor)); gg.addColorStop(1,c(t.bot));
+    rr(x,gg,X,Y,tw,96,20); if(on||hov(i)) strokeRR(x,on?t.accent:'rgba(255,255,255,.5)',X-2,Y-2,tw+4,100,22,on?5:2);
+    x.fillStyle='#fff'; x.font=F(700,20); x.fillText(t.name,X+16,Y+82); });
+  Y+=126;
+  // sharpness of the stream on your headset
+  section('Sharpness','Extra crispness added on your headset (free for the PC)');
+  [['Off',0],['Low',1],['Medium',2],['High',3]].forEach(([label,v],k)=>chip(label,MX+k*(180+14),180,prefs.sharp===v,()=>{prefs.sharp=v; savePrefs(); home.toast='Sharpness: '+label;}));
+  Y+=96;
+  // desktop screen
+  section('Desktop screen','Size and distance of your PC screen in Home');
+  const step=(label,val,dec,inc,X)=>{ x.fillStyle='#c9d3cc'; x.font=F(600,22); x.fillText(label,X,Y+37);
+    const m=hit(X+150,Y,58,58,dec), p=hit(X+300,Y,58,58,inc);
+    rr(x,hov(m)?A:'rgba(255,255,255,.07)',X+150,Y,58,58,29); rr(x,hov(p)?A:'rgba(255,255,255,.07)',X+300,Y,58,58,29);
+    x.fillStyle='#fff'; x.font=F(700,28); x.textAlign='center'; x.fillText('−',X+179,Y+39); x.fillText('+',X+329,Y+39); x.font=F(600,22); x.fillText(val,X+254,Y+37); x.textAlign='left'; };
+  step('Size',size.toFixed(1)+' m',()=>{size=Math.max(.8,size-.3); prefs.size=size; savePrefs();},()=>{size=Math.min(8,size+.3); prefs.size=size; savePrefs();},MX);
+  step('Distance',dist.toFixed(1)+' m',()=>{dist=Math.max(.8,dist-.3); prefs.dist=dist; savePrefs();},()=>{dist=Math.min(8,dist+.3); prefs.dist=dist; savePrefs();},MX+460);
+  Y+=100;
+  // actions
+  chip('Recentre view',MX,260,false,()=>{recenterNext=true; home.toast='Recentred';});
+  chip('Exit VR',MX+280,200,false,()=>{xr&&xr.end()});
+  x.fillStyle='#74857b'; x.font=F(500,19); x.fillText('Tips: point at the desktop screen to use your PC · trigger = click · A = right click · stick = scroll',MX,H-48);
+  x.fillText('In games: click the LEFT thumbstick for the game menu · hold both thumbsticks 1 s to quit',MX,H-20);
+}
+
+function launch(gm){
+  home.toast='Launching '+gm.name+'…'; home.dirty=true;
+  fetch('/api/launch/'+gm.id,{method:'POST'}).catch(()=>{home.toast='Could not reach the PC';});
+}
+const vrot=(q,v)=>{ const [x,y,z,w]=q, ux=y*v[2]-z*v[1], uy=z*v[0]-x*v[2], uz=x*v[1]-y*v[0];
+  return [v[0]+2*(w*ux+y*uz-z*uy), v[1]+2*(w*uy+z*ux-x*uz), v[2]+2*(w*uz+x*uy-y*ux)]; };
+function homeRays(fr,s){
+  const P=panelPose(), n=[Math.sin(P.a),0,Math.cos(P.a)], ax=[Math.cos(P.a),0,-Math.sin(P.a)];
+  home.rays={}; const old=JSON.stringify(home.hover);
+  for(const src of s.inputSources){
+    const h=src.handedness; home.hover[h]=-1; if(!src.targetRaySpace) continue;
+    const pp=fr.getPose(src.targetRaySpace,refSpace); if(!pp) continue;
+    const T=pp.transform, o=[T.position.x,T.position.y,T.position.z], q=[T.orientation.x,T.orientation.y,T.orientation.z,T.orientation.w], d=vrot(q,[0,0,-1]);
+    const den=d[0]*n[0]+d[2]*n[2]; let len=3, hit=null;
+    if(den<-1e-4){ const t=((P.cx-o[0])*n[0]+(P.cz-o[2])*n[2])/den;
+      if(t>0){ const hp=[o[0]+d[0]*t,o[1]+d[1]*t,o[2]+d[2]*t], lx=((hp[0]-P.cx)*ax[0]+(hp[2]-P.cz)*ax[2])/P.w, ly=(hp[1]-P.cy)/P.h;
+        if(Math.abs(lx)<=.5&&Math.abs(ly)<=.5){ len=t; hit=hp; const u=(lx+.5)*1600, v=(.5-ly)*1000;
+          home.hover[h]=home.items.findIndex(it=>u>=it.X&&u<=it.X+it.W&&v>=it.Y&&v<=it.Y+it.H); } } }
+    // Pointing at the desktop screen: drive the PC's mouse (trigger = left click, grip = right click, right stick = scroll)
+    home.onScreen[h]=null; let yaw=P.a;
+    const S=home.screen;
+    if(!hit&&S){ const sn=[Math.sin(S.a),0,Math.cos(S.a)], sx=[Math.cos(S.a),0,-Math.sin(S.a)], den2=d[0]*sn[0]+d[2]*sn[2];
+      if(den2<-1e-4){ const t=((S.cx-o[0])*sn[0]+(S.cz-o[2])*sn[2])/den2;
+        if(t>0){ const hp=[o[0]+d[0]*t,o[1]+d[1]*t,o[2]+d[2]*t], lx=((hp[0]-S.cx)*sx[0]+(hp[2]-S.cz)*sx[2])/S.w, ly=(hp[1]-S.cy)/S.h;
+          if(Math.abs(lx)<=.5&&Math.abs(ly)<=.5){ len=t; hit=hp; yaw=S.a; home.onScreen[h]={u:lx+.5,v:.5-ly}; } } } }
+    home.rays[h]={o,e:[o[0]+d[0]*len,o[1]+d[1]*len,o[2]+d[2]*len],hit,yaw};
+    const os=home.onScreen[h], gp=src.gamepad;
+    if(os&&gp){ const btn=(gp.buttons[0]&&gp.buttons[0].pressed?1:0)|(gp.buttons[1]&&gp.buttons[1].pressed?2:0), now=performance.now(), ms=home.mouse;
+      if(btn!==ms.b||now-ms.t>33&&(Math.abs(os.u-ms.u)>.0005||Math.abs(os.v-ms.v)>.0005)){ sig({type:'mouse',x:os.u,y:os.v,b:btn}); Object.assign(ms,{u:os.u,v:os.v,b:btn,t:now}); }
+      const sy=gp.axes.length>=4?gp.axes[3]:0;
+      if(Math.abs(sy)>.3&&now-ms.w>80){ sig({type:'wheel',d:-sy*120}); ms.w=now; } }
+  }
+  if(JSON.stringify(home.hover)!==old) home.dirty=true;
+}
+function homeClick(h){ if(home.onScreen[h]) return true; const i=home.hover[h]; if(i<0||!home.items[i]) return false; home.items[i].act(); home.toast=home.toast&&home.toast.startsWith('Launching')?home.toast:''; home.dirty=true; return true; }
+const FLOOR=new Float32Array([40,0,0,0, 0,0,-40,0, 0,1,0,0, 0,0,0,1]);
+function drawHomeBack(views){
+  { const T=THEMES[prefs.theme]; const g=XR.gl; g.uniform3fv(XR.U.ta,T.top); g.uniform3fv(XR.U.tb,T.hor); g.uniform3fv(XR.U.tc,T.bot); g.uniform3fv(XR.U.tg,T.grid); }
+  const R=XR, gl=R.gl;
+  for(const v of views){
+    gl.viewport(...v.vp); gl.uniformMatrix4fv(R.U.P,false,v.P); gl.uniformMatrix4fv(R.U.V,false,v.V);
+    gl.bindBuffer(gl.ARRAY_BUFFER,R.sphere.b); gl.vertexAttribPointer(R.pl,3,gl.FLOAT,false,0,0);
+    gl.uniform1i(R.U.k,5); gl.uniformMatrix4fv(R.U.Mo,false,M.yawT(0,...v.headPos,1)); gl.drawArrays(gl.TRIANGLES,0,R.sphere.n);
+    gl.bindBuffer(gl.ARRAY_BUFFER,R.quad.b); gl.vertexAttribPointer(R.pl,3,gl.FLOAT,false,0,0);
+    const F=new Float32Array(FLOOR); F[12]=anchor.x; F[14]=anchor.z; gl.uniform1i(R.U.k,4); gl.uniformMatrix4fv(R.U.Mo,false,F); gl.drawArrays(gl.TRIANGLES,0,6);
+  }
+}
+function drawHomeFront(views){
+  const R=XR, gl=R.gl, P=panelPose();
+  gl.bindTexture(gl.TEXTURE_2D,R.ptex);
+  if(home.dirty){ paintHome(); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,home.cv); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false); }
+  const Mo=M.mul(M.yawT(P.a,P.cx,P.cy,P.cz,1),new Float32Array([P.w,0,0,0, 0,P.h,0,0, 0,0,1,0, 0,0,0,1]));
+  const segs=[]; for(const h in home.rays){ const r=home.rays[h]; segs.push(...r.o,...r.e); }
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+  for(const v of views){
+    gl.viewport(...v.vp); gl.uniformMatrix4fv(R.U.P,false,v.P); gl.uniformMatrix4fv(R.U.V,false,v.V);
+    gl.bindBuffer(gl.ARRAY_BUFFER,R.quad.b); gl.vertexAttribPointer(R.pl,3,gl.FLOAT,false,0,0);
+    gl.uniform1i(R.U.k,6); gl.uniformMatrix4fv(R.U.Mo,false,Mo); gl.drawArrays(gl.TRIANGLES,0,6);
+    if(segs.length){ // laser pointers
+      gl.bindBuffer(gl.ARRAY_BUFFER,R.line); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(segs),gl.DYNAMIC_DRAW); gl.vertexAttribPointer(R.pl,3,gl.FLOAT,false,0,0);
+      gl.uniform1i(R.U.k,3); gl.uniform4f(R.U.c,.35,.95,.85,.9); gl.uniformMatrix4fv(R.U.Mo,false,new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1])); gl.drawArrays(gl.LINES,0,segs.length/3);
+    }
+    for(const h in home.rays){ const hp=home.rays[h].hit; if(!hp) continue; // cursor dot
+      gl.bindBuffer(gl.ARRAY_BUFFER,R.quad.b); gl.vertexAttribPointer(R.pl,3,gl.FLOAT,false,0,0);
+      gl.uniform1i(R.U.k,3); gl.uniform4f(R.U.c,1,1,1,1); const cy=home.rays[h].yaw; gl.uniformMatrix4fv(R.U.Mo,false,M.yawT(cy,hp[0]+Math.sin(cy)*.005,hp[1],hp[2]+Math.cos(cy)*.005,.022)); gl.drawArrays(gl.TRIANGLES,0,6); }
+  }
+  gl.disable(gl.BLEND);
+}
+setInterval(()=>{ if(home.toast&&!home.toast.startsWith('Launching')){ home.toast=''; home.dirty=true; } },6000);
+
+// ================= Phone / Computer player =================
+let PR=null, yaw=0, pitch=0, fov=80, gyroQ=null, yaw0=0, raf=0;
+const player=$('player'), cv2=$('cv2');
+function layoutPlayer(){
+  const sph=isSphere(mode);
+  cv2.style.display=sph?'block':'none';
+  vid.style.display=sph?'none':'block';
+  // Plain screen / SBS: show the video directly (zero extra GPU work). Without Cardboard, crop SBS to the left eye.
+  vid.className=(!sph&&isStereo(mode)&&!(dev==='phone'&&cardboard))?'half':'';
+  if(vid.className==='half') vid.style.left='0';
+  $('cbline').style.display=dev==='phone'&&cardboard?'block':'none';
+}
+async function enterPlayer(){
+  playing=true; player.classList.add('on'); layoutPlayer(); sendWant();
+  try{ await (player.requestFullscreen||player.webkitRequestFullscreen).call(player); }catch{}
+  try{ if(dev==='phone') await screen.orientation.lock('landscape'); }catch{}
+  if(dev==='phone' && typeof DeviceOrientationEvent!=='undefined'){
+    try{ if(DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); }catch{}
+    addEventListener('deviceorientation',onOrient);
+  }
+  if(!PR) PR=makeGL(cv2,false);
+  PR.fresh=true; cancelAnimationFrame(raf); raf=requestAnimationFrame(playerFrame);
+}
+function exitPlayer(){ playing=false; setTimeout(sendWant,0); player.classList.remove('on'); cancelAnimationFrame(raf); removeEventListener('deviceorientation',onOrient);
+  $('vwrap').appendChild(vid); vid.className=''; vid.style.display='block'; try{document.exitFullscreen()}catch{} }
+// gyro → quaternion (standard W3C DeviceOrientation conversion)
+function onOrient(e){ if(e.alpha==null) return;
+  const d=Math.PI/180, so=((screen.orientation&&screen.orientation.angle)||window.orientation||0)*d;
+  let q=Q.eulerYXZ(e.beta*d,e.alpha*d,-e.gamma*d);
+  q=Q.mul(q,[-Math.SQRT1_2,0,0,Math.SQRT1_2]); q=Q.mul(q,Q.axis(0,0,1,-so)); gyroQ=q; }
+function headQ(){ let q=Q.mul(Q.axis(0,1,0,yaw-yaw0),Q.axis(1,0,0,pitch)); if(gyroQ) q=Q.mul(Q.axis(0,1,0,-yaw0),Q.mul(Q.axis(0,1,0,yaw),gyroQ)); return q; }
+function recenterPlayer(){ yaw=0; pitch=0; yaw0=0; if(gyroQ){ const q=gyroQ; yaw0=Math.atan2(2*(q[3]*q[1]+q[0]*q[2]),1-2*(q[1]*q[1]+q[0]*q[0])); } }
+function playerFrame(){
+  raf=requestAnimationFrame(playerFrame);
+  const q=headQ();
+  // Phone in a headset also drives PC VR games (rotation only, seated height).
+  if(dev==='phone'&&cardboard) sendPose({h:{p:[0,1.6,0],q:r4(q)},c:{},fov:[-1,1,1,-1],ipd:0.063});
+  if(directOn&&!isSphere(mode)){   // direct stream: desktop or game, fitted to the window (Cardboard shows both eyes)
+    const dpr=Math.min(devicePixelRatio,2), W=cv2.clientWidth*dpr|0, H=cv2.clientHeight*dpr|0;
+    if(cv2.width!==W||cv2.height!==H){cv2.width=W;cv2.height=H;}
+    cv2.style.display='block'; vid.style.display='none';
+    upload(PR); const gl=PR.gl, I=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
+    gl.viewport(0,0,W,H); gl.bindBuffer(gl.ARRAY_BUFFER,PR.quad.b); gl.vertexAttribPointer(PR.pl,3,gl.FLOAT,false,0,0);
+    gl.uniform1i(PR.U.k,0); gl.uniformMatrix4fv(PR.U.P,false,I); gl.uniformMatrix4fv(PR.U.V,false,I);
+    const half=frameSbs&&!(dev==='phone'&&cardboard), fa=(half?frameW/2:frameW)/frameH, sa=W/H, sx=fa<sa?fa/sa:1, sy=fa<sa?1:sa/fa;
+    gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniformMatrix4fv(PR.U.Mo,false,new Float32Array([2*sx,0,0,0,0,2*sy,0,0,0,0,1,0,0,0,0,1]));
+    gl.uniform2f(PR.U.o,0,0); gl.uniform2f(PR.U.s,half?.5:1,1);
+    gl.drawArrays(gl.TRIANGLES,0,6); return;
+  }
+  if(!isSphere(mode)) return;
+  const dpr=Math.min(devicePixelRatio,2), W=cv2.clientWidth*dpr|0, H=cv2.clientHeight*dpr|0;
+  if(cv2.width!==W||cv2.height!==H){cv2.width=W;cv2.height=H;}
+  upload(PR);
+  const V=M.rotQ(-q[0],-q[1],-q[2],q[3]);
+  const split=dev==='phone'&&cardboard;
+  const views=split?[{vp:[0,0,W/2,H],right:false},{vp:[W/2,0,W/2,H],right:true}]:[{vp:[0,0,W,H],right:false}];
+  for(const v of views){ v.P=M.persp(fov*Math.PI/180,v.vp[2]/v.vp[3],.1,100); v.V=V; v.headPos=[0,0,0]; }
+  drawViews(PR,views,0,null);
+}
+// mouse / touch drag + wheel zoom
+let drag=null;
+player.addEventListener('pointerdown',e=>{drag=[e.clientX,e.clientY];player.classList.add('touched');clearTimeout(player._t);player._t=setTimeout(()=>player.classList.remove('touched'),3000);});
+addEventListener('pointerup',()=>drag=null);
+addEventListener('pointermove',e=>{ if(!drag||!playing) return; const k=fov/cv2.clientHeight*Math.PI/180;
+  yaw+=(e.clientX-drag[0])*k; pitch=Math.max(-1.5,Math.min(1.5,pitch+(e.clientY-drag[1])*k)); drag=[e.clientX,e.clientY]; });
+player.addEventListener('wheel',e=>{fov=Math.max(30,Math.min(110,fov+e.deltaY*.05));},{passive:true});
+$('hRec').onclick=recenterPlayer; $('hMode').onclick=()=>setMode(MODES[(MODES.indexOf(mode)+1)%MODES.length]); $('hExit').onclick=exitPlayer;
+document.addEventListener('fullscreenchange',()=>{ if(!document.fullscreenElement&&playing&&dev==='pc') exitPlayer(); });
+addEventListener('keydown',e=>{ if(!playing) return; if(e.key==='r') recenterPlayer(); if(e.key==='m') $('hMode').click(); });
+// keep the lobby preview: video lives in the lobby until Play
+$('vwrap').appendChild(vid);
+const _enter=enterPlayer; enterPlayer=async()=>{ player.appendChild(vid); await _enter(); };
+</script>
+</body>
+</html>
