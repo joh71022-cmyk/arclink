@@ -94,7 +94,7 @@ static std::vector<Game> g_games;
 struct Mod { std::string game, gameName, kind, id, name, desc; bool on; };
 static std::vector<Mod> g_mods;       // from the PC's mod store (mods and mod packs)
 static std::string g_modMsg;
-static const int APP_VERSION = 23; static int g_newApp = 0; static std::string g_appUrl;   // set when the PC has a newer headset app
+static const int APP_VERSION = 24; static int g_newApp = 0; static std::string g_appUrl;   // set when the PC has a newer headset app
 static int g_modPage = 0; static std::string g_storeGame;
 static std::atomic<int> g_uiDirty{1};
 struct Hap { int hand; float amp; float ms; };
@@ -404,7 +404,7 @@ static void handleJson(const std::string& s) {
         setFromPc(k, iv); g_uiDirty = 1;
     } else if (type == "loading") {
         std::string n; double st = 0; jStr(s, "name", n); jNum(s, "stage", st);
-        { std::lock_guard<std::mutex> l(g_stMx); if (n != g_loadName) g_loadSince = nowSec(); g_loadName = n; g_loadStage = (int)st; }
+        if (n != g_loadName) g_loadSince = nowSec(); g_loadName = n; g_loadStage = (int)st;   // g_stMx is already held by handleJson (locking it again froze the app on every game start)
         g_uiDirty = 1;
     } else if (type == "pong") {
         double t; if (jNum(s, "t", t)) g_pingMs = (float)((nowSec() - t) * 1000);
