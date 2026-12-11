@@ -250,7 +250,7 @@ static bool createCodec(int w, int h) {
     if (st != AMEDIA_OK || AMediaCodec_start(g_codec) != AMEDIA_OK) { LOG("codec start failed %d", st); destroyCodec(); return false; }
     g_vw = w; g_vh = h; g_waitKey = true; { std::lock_guard<std::mutex> m(g_metaMx); g_meta.clear(); } LOG("decoder %dx%d", w, h); return true;
 }
-static std::map<int64_t, double> g_decIn; static std::mutex g_decMx; static float g_decMs = 0, g_pingMs = 0; static std::atomic<int> g_lost{0};
+static std::map<int64_t, double> g_decIn; static std::mutex g_decMx; static float g_decMs = 0, g_pingMs = 0; static std::atomic<int> g_lost{0}, g_fixed{0};
 static void videoPacket(const uint8_t* p, size_t n) {   // [0x56][flags][u16 w][u16 h][u32 frame#][meta 60?][annex-b]
     if (n < 10) return;
     int flags = p[1], w = p[2] | (p[3] << 8), h = p[4] | (p[5] << 8); uint32_t num; memcpy(&num, p + 6, 4);
@@ -283,25 +283,43 @@ static void udpVideoThread() {
     sockaddr_in a{}; a.sin_family = AF_INET; if (bind(s, (sockaddr*)&a, sizeof a) != 0) { close(s); return; }
     socklen_t al = sizeof a; getsockname(s, (sockaddr*)&a, &al); g_udpPort = ntohs(a.sin_port);
     timeval tv{0, 200000}; setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-    std::vector<uint8_t> frame; std::vector<bool> have; uint32_t cur = 0; int got = 0, total = 0; double lastAsk = 0;
+    std::vector<uint8_t> frame; std::vector<bool> have, parHave; std::vector<std::vector<uint8_t>> par; uint32_t cur = 0, flen = 0; size_t lastLen = 0; int got = 0, total = 0; double lastAsk = 0;
     uint8_t pk[2048];
     while (!g_quit) {
         ssize_t n = recv(s, pk, sizeof pk, 0); if (n < 8) continue;
         uint32_t seq; uint16_t idx, cnt; memcpy(&seq, pk, 4); memcpy(&idx, pk + 4, 2); memcpy(&cnt, pk + 6, 2);
         if (!seq) { if (!g_udpOk) { g_udpOk = true; sendJson("{\"type\":\"udpok\"}"); LOG("video over UDP"); } continue; }   // probe from the PC
-        if (n < 9 || !cnt || idx >= cnt || cnt > 4000) continue;
+        const bool isPar = (idx & 0x8000) != 0; const int pidx = idx & 0x7fff; const int FEC_G = 6;
+        if (n < 9 || !cnt || cnt > 4000 || (!isPar && idx >= cnt) || (isPar && n < 13)) continue;
         if (seq != cur) {
             if ((int32_t)(seq - cur) < 0 && cur - seq < 1000) continue;   // late piece of an old frame
-            if (total && got < total) {   // the previous frame never completed: skip to a keyframe
+            if (total && got < total) {   // the previous frame could not be rebuilt: wait for a keyframe
                 g_lost++; { std::lock_guard<std::mutex> l(g_cMx); g_waitKey = true; }
-                if (nowSec() - lastAsk > 0.1) { lastAsk = nowSec(); sendJson("{\"type\":\"needkey\"}"); } }
-            cur = seq; total = cnt; got = 0; frame.assign((size_t)cnt * 1400, 0); have.assign(cnt, false);
+                if (nowSec() - lastAsk > 0.3) { lastAsk = nowSec(); sendJson("{\"type\":\"needkey\"}"); } }
+            cur = seq; total = cnt; got = 0; flen = 0; lastLen = 0; frame.assign((size_t)cnt * 1400, 0); have.assign(cnt, false);
+            int ng = (cnt + FEC_G - 1) / FEC_G; par.assign(ng, std::vector<uint8_t>()); parHave.assign(ng, false);
         }
-        if (have[idx]) continue; have[idx] = true; got++;
-        size_t len = n - 8; memcpy(&frame[(size_t)idx * 1400], pk + 8, len);
-        if (idx == cnt - 1) frame.resize((size_t)idx * 1400 + len);
-        if (got == total) {
-            videoPacket(frame.data(), frame.size()); total = 0; }
+        int grp;
+        if (isPar) {
+            if (pidx >= (int)par.size() || parHave[pidx]) continue;
+            parHave[pidx] = true; par[pidx].assign(pk + 12, pk + n); memcpy(&flen, pk + 8, 4); grp = pidx;
+        } else {
+            if (have[idx]) continue; have[idx] = true; got++;
+            size_t len = n - 8; memcpy(&frame[(size_t)idx * 1400], pk + 8, len); if (idx == cnt - 1) lastLen = len; grp = idx / FEC_G;
+        }
+        if (total && parHave[grp]) {   // exactly one piece of this group missing: rebuild it from the repair packet
+            int lo = grp * FEC_G, hi = std::min((int)cnt, lo + FEC_G), miss = -1, nm = 0;
+            for (int i = lo; i < hi; i++) if (!have[i]) { miss = i; nm++; }
+            if (nm == 1) {
+                std::vector<uint8_t> r(par[grp]); r.resize(1400, 0);
+                for (int i = lo; i < hi; i++) if (i != miss) { const uint8_t* d = &frame[(size_t)i * 1400]; for (int k = 0; k < 1400; k++) r[k] ^= d[k]; }
+                memcpy(&frame[(size_t)miss * 1400], r.data(), 1400); have[miss] = true; got++; g_fixed++;
+            }
+        }
+        if (total && got == total) {
+            size_t fl = (have[cnt - 1] && lastLen) ? (size_t)(cnt - 1) * 1400 + lastLen : flen;
+            if (fl && fl <= frame.size()) { frame.resize(fl); videoPacket(frame.data(), frame.size()); }
+            total = 0; }
     }
     close(s);
 }
@@ -748,7 +766,7 @@ static void drawStatus(Canvas& c, double t) {
 static void drawHud(Canvas& c) {
     std::lock_guard<std::mutex> l(g_stMx); std::fill(c.px.begin(), c.px.end(), 0);
     fillRR(c, 0, 0, c.w, c.h, c.h / 2, rgba(0, 0, 0, 175));
-    char s[160]; snprintf(s, sizeof s, "%.0f fps   %.0f Mbps   Wi-Fi %.0f ms   decode %.0f ms   lost %d   %s", g_fps, g_mbps, g_pingMs, g_decMs, g_lost.load(), g_udpOk ? "UDP" : "TCP"); textC(c, c.w / 2, (c.h - FONT_H) / 2 + 2, s, WHITE, 0.9f);
+    char s[200]; snprintf(s, sizeof s, "%.0f fps   %.0f Mbps   Wi-Fi %.0f ms   decode %.0f ms   lost %d  fixed %d   %s", g_fps, g_mbps, g_pingMs, g_decMs, g_lost.load(), g_fixed.load(), g_udpOk ? "UDP" : "TCP"); textC(c, c.w / 2, (c.h - FONT_H) / 2 + 2, s, WHITE, 0.9f);
 }
 
 static void drawToast(Canvas& c, const std::string& t) {

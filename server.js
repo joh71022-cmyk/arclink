@@ -8,6 +8,7 @@ const { exec, spawn } = require('child_process');
 const { WebSocketServer } = require('ws');
 const dgram = require('dgram');
 const udp = dgram.createSocket('udp4');
+const PSHIFT = +process.env.ARCLINK_PORT_SHIFT || 0;   // tests run a second copy beside the real one
 const XR_PORT = 9944; // ArcLink XR runtime listens here for tracking
 const selfsigned = require('selfsigned');
 
@@ -327,7 +328,7 @@ status.on('message', b => {
   if (on !== xr.active || app !== xr.app) setXr(on, app);
 });
 status.on('error', e => console.log('  status port busy:', e.code));
-status.bind(9945, '127.0.0.1');
+status.bind(9945 + PSHIFT, '127.0.0.1');
 setInterval(() => { if (xr.active && Date.now() - xrLast > 4000) setXr(false, ''); }, 1000); // game crashed or closed
 function setXr(active, app) {
   if (!active && xr.active) learnRes(xr.app);
@@ -428,14 +429,37 @@ setInterval(() => { broadcastVstat(); relayed = 0; vStats.lagLast = vStats.lagMa
 const vudp = dgram.createSocket('udp4'); vudp.on('error', () => {});
 vudp.bind(0, () => { try { vudp.setSendBufferSize(4 << 20); } catch {} });
 let vSeq = 0;
-function sendUdpFrame(c, out) {
-  const seq = ++vSeq >>> 0, n = Math.ceil(out.length / 1400);
-  for (let i = 0; i < n; i++) {
-    const h = Buffer.alloc(8); h.writeUInt32LE(seq, 0); h.writeUInt16LE(i, 4); h.writeUInt16LE(n, 6);
-    vudp.send([h, out.subarray(i * 1400, (i + 1) * 1400)], c.udpPort, c.ip);
+const FEC_G = 6;   // one repair packet per 6 data packets: any single lost packet in a group is rebuilt on the headset, no keyframe needed
+let paceTimer = null, paceT = 0, paceCredit = 0;
+function paceDrain() {
+  paceTimer = null;
+  const now = process.hrtime.bigint(), dt = Number(now - paceT) / 1e6; paceT = now;
+  paceCredit = Math.min(paceCredit + dt * Math.max(vBitrate * 2.2, 80e6) / 8000, 60000);   // bytes allowed to leave since last tick (cap: 60 KB burst)
+  let left = 0;
+  for (const c of clients.values()) {
+    const q = c.paceQ; if (!q || !q.length) continue;
+    if (!c.udp) { q.length = 0; continue; }
+    while (q.length && paceCredit > 0) { const pk = q.shift(); paceCredit -= pk.length; vudp.send(pk, c.udpPort, c.ip); }
+    left += q.length;
   }
+  if (left) paceTimer = setTimeout(paceDrain, 1);
 }
-let lossAt = 0;
+function sendUdpFrame(c, out) {
+  const seq = ++vSeq >>> 0, n = Math.ceil(out.length / 1400), q = c.paceQ || (c.paceQ = []);
+  if (q.length > 600) { q.length = 0; c.waitKey = true; vStats.skipped++; encoderCmd('K'); return; }   // the Wi-Fi cannot keep up: start clean from the next keyframe
+  for (let g = 0; g * FEC_G < n; g++) {
+    const lo = g * FEC_G, hi = Math.min(n, lo + FEC_G), par = Buffer.alloc(12 + 1400);
+    par.writeUInt32LE(seq, 0); par.writeUInt16LE(0x8000 | g, 4); par.writeUInt16LE(n, 6); par.writeUInt32LE(out.length, 8);
+    for (let i = lo; i < hi; i++) {
+      const d = out.subarray(i * 1400, (i + 1) * 1400), h = Buffer.alloc(8); h.writeUInt32LE(seq, 0); h.writeUInt16LE(i, 4); h.writeUInt16LE(n, 6);
+      q.push(Buffer.concat([h, d]));
+      for (let k = 0; k < d.length; k++) par[12 + k] ^= d[k];
+    }
+    q.push(par);
+  }
+  if (!paceTimer) { paceT = process.hrtime.bigint(); paceCredit = 30000; paceDrain(); }
+}
+let lossAt = 0, lastKeyAsk = 0;
 // First time the Quest app connects: do the PC-side setup by itself (one Windows prompt) instead of asking for button presses.
 let autoSetupDone = false;
 function autoSetup() {
@@ -493,7 +517,7 @@ net.createServer(sock => {
   });
   sock.on('close', () => { if (encoder === sock) encoder = null; console.log('  Direct video: encoder gone'); });
   sock.on('error', () => {});
-}).on('error', e => console.log('  direct video port busy:', e.code)).listen(9948, '127.0.0.1');
+}).on('error', e => console.log('  direct video port busy:', e.code)).listen(9948 + PSHIFT, '127.0.0.1');
 
 // ---- Game audio from the runtime (UDP 9947) -> PC dashboard ----
 const audio = dgram.createSocket('udp4');
@@ -503,7 +527,7 @@ audio.on('message', b => {
   for (const c of clients.values()) if (c.wantVideo && !c.local && c.ws.readyState === 1 && c.ws.bufferedAmount < 400e3) c.ws.send(out);
 });
 audio.on('error', e => console.log('  audio port busy:', e.code));
-audio.bind(9947, '127.0.0.1');
+audio.bind(9947 + PSHIFT, '127.0.0.1');
 
 // ---- Discovery: the ArcLink app on a headset/phone broadcasts "ARCLINK?" and we answer with our URL ----
 const disco = dgram.createSocket({ type: 'udp4', reuseAddr: true });
@@ -717,7 +741,7 @@ function handleConn(ws, ip) {
         fs.readFile(f, (e, d) => { if (e || d.length > 2e6) return; const idb = Buffer.from(String(m.id)); ws.send(Buffer.concat([Buffer.from([0x49, idb.length]), idb, d])); });
         return; }
       if (m.type === 'launch') { const g = steamGames().find(x => x.id === String(m.id)); if (g) launchGame(g); return; }
-      if (m.type === 'needkey') { const c = clients.get(id); if (c) c.waitKey = true; encoderCmd('K');
+      if (m.type === 'needkey') { const c = clients.get(id); if (c) c.waitKey = true; if (Date.now() - (lastKeyAsk || 0) > 300) { lastKeyAsk = Date.now(); encoderCmd('K'); }
         if (c && c.udp && !manualMbps && Date.now() - lossAt > 1500) { lossAt = Date.now(); vStats.lost = (vStats.lost || 0) + 1; setBitrate(vBitrate * 0.88); }   // lost Wi-Fi packets: ease off
         return; }
       if (m.type === 'udpok') { const c = clients.get(id); if (c && c.udpPort) { c.udp = true; c.waitKey = true; encoderCmd('K'); console.log('  Video to ' + c.name + ' now over UDP'); } return; }
@@ -760,7 +784,7 @@ net.createServer(sock => {
   });
   const gone = () => { if (ws.readyState === 1) { ws.readyState = 3; ee.emit('close'); } };
   sock.on('close', gone); sock.on('error', gone);
-}).on('error', e => console.log('  native app port busy:', e.code)).listen(9949, '0.0.0.0');
+}).on('error', e => console.log('  native app port busy:', e.code)).listen(9949 + PSHIFT, '0.0.0.0');
 
 server.on('error', e => {
   if (e.code === 'EADDRINUSE') { console.log('  ArcLink is already running.'); if (!process.env.NO_OPEN) openDashboard(); setTimeout(() => process.exit(0), 1500); }

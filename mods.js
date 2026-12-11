@@ -36,7 +36,7 @@ function walk(dir, base = dir, out = []) {
 }
 
 // games: () => [{id,name,dir}] · cfgDir: where installed.json and settings live · fetchBytes: swapped out by the test
-function createStore({ cfgDir, games, fetchBytes = download, defaultCatalog = path.join(__dirname, 'mods-catalog.sample.json') }) {
+function createStore({ cfgDir, games, fetchBytes = download, defaultCatalog = 'https://raw.githubusercontent.com/joh71022-cmyk/arclink-mods/main/catalog.json' }) {
   const settingsFile = path.join(cfgDir, 'mods.json'), dbFile = path.join(cfgDir, 'mods-installed.json');
   const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
   const writeJson = (f, v) => { fs.mkdirSync(cfgDir, { recursive: true }); fs.writeFileSync(f + '.tmp', JSON.stringify(v, null, 1)); fs.renameSync(f + '.tmp', f); };
@@ -56,9 +56,36 @@ function createStore({ cfgDir, games, fetchBytes = download, defaultCatalog = pa
       const raw = /^https?:/i.test(src) ? await fetchBytes(src) : fs.readFileSync(src);
       const j = JSON.parse(raw.toString('utf8').replace(/^\uFEFF/, ''));
       if (!j || typeof j.games !== 'object') throw new Error('the file has no "games" section');
-      catalog = j; error = '';
+      await expand(j); catalog = j; error = '';
     } catch (e) { error = 'Could not read the mod catalog: ' + e.message; catalog = catalog || { games: {} }; }
     catalogAt = Date.now(); return catalog;
+  }
+  // A catalog can pull in other catalogs ("include") and point at GitHub projects ("repos"): the PC then finds each project's newest release by itself.
+  const RAW = /^https:\/\/raw\.githubusercontent\.com\//i, REPO = /^[\w.-]+\/[\w.-]+$/;
+  async function expand(j) {
+    for (const url of (Array.isArray(j.include) ? j.include : []).slice(0, 5)) {
+      if (!RAW.test(url)) continue;
+      try {
+        const o = JSON.parse((await fetchBytes(url)).toString('utf8').replace(/^\uFEFF/, ''));
+        for (const [id, e] of Object.entries(o.games || {})) {
+          const t = j.games[id] || (j.games[id] = { name: e.name });
+          for (const k of ['mods', 'packs', 'repos']) if (Array.isArray(e[k])) t[k] = (t[k] || []).concat(e[k]);
+          if (e.bepinex && !t.bepinex) t.bepinex = e.bepinex;
+        }
+      } catch {}
+    }
+    for (const e of Object.values(j.games)) {
+      for (const r of (e.repos || []).slice(0, 30)) {
+        if (!r || !ID.test(r.id) || !REPO.test(r.repo || '')) continue;
+        try {
+          const rel = JSON.parse((await fetchBytes('https://api.github.com/repos/' + r.repo + '/releases/latest')).toString('utf8'));
+          const re = new RegExp(r.asset || '\\.(zip|dll)$', 'i'), a = (rel.assets || []).find(x => re.test(x.name));
+          if (!a) continue;
+          (e.mods = e.mods || []).push({ id: r.id, name: r.name || r.repo, description: r.description || ('Latest release ' + (rel.tag_name || '')), url: a.browser_download_url,
+            sha256: /^sha256:[0-9a-f]{64}$/i.test(a.digest || '') ? a.digest.slice(7) : '', install: r.install || 'bepinex-plugin', fromRepo: true });
+        } catch {}
+      }
+    }
   }
   const allowed = entry => (entry.mods || []).filter(m => m && ID.test(m.id) && !isCheat(m));
 
@@ -82,8 +109,10 @@ function createStore({ cfgDir, games, fetchBytes = download, defaultCatalog = pa
   }
 
   async function verified(item) {
-    if (!/^[0-9a-f]{64}$/i.test(item.sha256 || '')) throw new Error('The catalog has no valid SHA-256 for this file');
+    const pinned = /^[0-9a-f]{64}$/i.test(item.sha256 || '');
+    if (!pinned && !item.fromRepo) throw new Error('The catalog has no valid SHA-256 for this file');
     const data = await fetchBytes(item.url);
+    if (!pinned) return data;   // a GitHub release asset without a published hash: GitHub over https is the only check
     if (crypto.createHash('sha256').update(data).digest('hex') !== item.sha256.toLowerCase()) throw new Error('The download did not match its SHA-256, so it was not installed');
     return data;
   }
@@ -131,7 +160,12 @@ function createStore({ cfgDir, games, fetchBytes = download, defaultCatalog = pa
     try {
       const put = (rel, copy) => { const to = path.join(dest, rel); fs.mkdirSync(path.dirname(to), { recursive: true }); files.push(path.join(folder, rel)); copy(to); };
       if (data.length > 3 && data.readUInt32LE(0) === 0x04034b50)
-        await extract(data, (out, list) => { if (!list.some(f => /\.dll$/i.test(f))) throw new Error('The zip has no DLL in it'); for (const f of list) put(f, to => fs.copyFileSync(path.join(out, f), to)); });
+        await extract(data, (out, list) => { if (!list.some(f => /\.dll$/i.test(f))) throw new Error('The zip has no DLL in it');
+          const pl = 'BepInEx' + path.sep + 'plugins' + path.sep;
+          if (list.every(f => f.startsWith(pl))) {   // the zip already has the BepInEx/plugins layout: unpack it as it is, never over an existing file
+            for (const f of list) { const to = path.join(g.dir, f); if (fs.existsSync(to)) throw new Error(f + ' already exists and was not made by ArcLink'); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(path.join(out, f), to); files.push(f); }
+            return;
+          } for (const f of list) put(f, to => fs.copyFileSync(path.join(out, f), to)); });
       else {
         if (data.readUInt16LE(0) !== 0x5A4D) throw new Error('The download is not a DLL or a zip');
         put(m.id + '.dll', to => fs.writeFileSync(to, data));

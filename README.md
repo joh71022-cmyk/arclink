@@ -14,4 +14,4 @@ SteamVR-only games also need [OpenComposite](https://gitlab.com/znixian/OpenOVR)
 The headset microphone needs [VB-CABLE](https://vb-audio.com/Cable/).
 
 ## Mods
-`mods-catalog.sample.json` shows the format of a mod list. Its links are placeholders.
+The default catalog is https://github.com/joh71022-cmyk/arclink-mods . `mods-catalog.sample.json` shows the format.
