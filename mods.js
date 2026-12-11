@@ -91,19 +91,33 @@ function createStore({ cfgDir, games, fetchBytes = download, defaultCatalog = 'h
   const allowed = entry => (entry.mods || []).filter(m => m && ID.test(m.id) && !isCheat(m));
 
   // One flat list (no nesting), so the headset's small JSON reader can use it too.
+  // What the mod loader said at the game's last start: which of our mods loaded and which failed, so "installed" is never a guess.
+  function health(g, rec) {
+    const out = {}; let log = '';
+    try { log = fs.readFileSync(path.join(g.dir, 'BepInEx', 'LogOutput.log'), 'utf8'); } catch {}
+    const norm = x => String(x).toLowerCase().replace(/[^a-z0-9]/g, '');
+    for (const [id, m] of Object.entries(rec.mods || {})) {
+      const key = norm(m.name), keyId = norm(id);
+      if (!log) { out[id] = 'Not started yet. Launch the game once.'; continue; }
+      const bad = log.split('\n').find(l => /Could not load|Skipping|Error.*\[/.test(l) && (norm(l).includes(key) || norm(l).includes(keyId)));
+      const ok = log.split('\n').find(l => /Loading \[/.test(l) && (norm(l).includes(key) || norm(l).includes(keyId)));
+      out[id] = bad ? 'Failed: ' + bad.replace(/^\[[^\]]*\]\s*/, '').slice(0, 120) : ok ? 'Loaded in the last game start' : 'Not seen in the last game start';
+    }
+    return out;
+  }
   async function list(force) {
     const c = await load(force), items = [];
     const clean = s => String(s || '').replace(/[{}\[\]"\\\x00-\x1f]/g, ' ').slice(0, 160);
     for (const g of games()) {
       const entry = c.games[g.id], have = (db[g.id] || {}).mods || {};
       if (!entry && !Object.keys(have).length) continue;
-      const mods = allowed(entry || {}), gn = clean(g.name);
+      const mods = allowed(entry || {}), gn = clean(g.name), hl = health(g, db[g.id] || {});
       for (const p of (entry && entry.packs) || []) {
         const ids = p.mods || [];
         if (!ID.test(p.id) || !ids.length || !ids.every(id => mods.some(m => m.id === id))) continue;   // a pack with a missing or blocked mod is hidden
         items.push({ g: g.id, gn, k: 'pack', id: p.id, n: clean(p.name), d: clean(p.description || ids.join(', ')), on: ids.every(id => have[id]) });
       }
-      for (const m of mods) items.push({ g: g.id, gn, k: 'mod', id: m.id, n: clean(m.name), d: clean(m.description), on: !!have[m.id] });
+      for (const m of mods) items.push({ g: g.id, gn, k: 'mod', id: m.id, n: clean(m.name), d: clean(m.description), on: !!have[m.id], st: have[m.id] ? clean(hl[m.id]) : '' });
       for (const [id, m] of Object.entries(have)) if (!mods.some(x => x.id === id)) items.push({ g: g.id, gn, k: 'mod', id, n: clean(m.name), d: 'No longer in the catalog', on: true });
     }
     return { items, error, busy, source: source() };

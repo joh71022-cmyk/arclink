@@ -351,7 +351,7 @@ function renderMods(m){
   if (document.activeElement!==$('modSrc')) $('modSrc').value=/^https:/.test(m.source)?m.source:'';
   $('modMsg').textContent=[m.msg,m.error,/^https:/.test(m.source)?'':'Showing the sample catalog.'].filter(Boolean).join(' ');
   let game='';
-  $('modList').innerHTML = modItems.map((x,i)=>`${x.g!==game?(game=x.g,`<h3>${esc(x.gn)}</h3>`):''}<div class="mod"><div><b>${esc(x.n)}${x.k==='pack'?' <span class="hint">mod pack</span>':''}</b><span class="hint">${esc(x.d)}</span></div><button data-i="${i}" class="${x.on?'':'pri'}" ${m.busy?'disabled':''}>${x.on?'Remove':'Install'}</button></div>`).join('')
+  $('modList').innerHTML = modItems.map((x,i)=>`${x.g!==game?(game=x.g,`<h3>${esc(x.gn)}</h3>`):''}<div class="mod"><div><b>${esc(x.n)}${x.k==='pack'?' <span class="hint">mod pack</span>':''}</b><span class="hint">${esc(x.d)}</span>${x.st?`<span class="hint">${esc(x.st)}</span>`:''}</div><button data-i="${i}" class="${x.on?'':'pri'}" ${m.busy?'disabled':''}>${x.on?'Remove':'Install'}</button></div>`).join('')
     || '<div class="none" style="margin-top:12px">No mods for your installed games.</div>';
 }
 $('modList').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; const x=modItems[b.dataset.i];
