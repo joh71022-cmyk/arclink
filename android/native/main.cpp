@@ -94,7 +94,7 @@ static std::vector<Game> g_games;
 struct Mod { std::string game, gameName, kind, id, name, desc; bool on; };
 static std::vector<Mod> g_mods;       // from the PC's mod store (mods and mod packs)
 static std::string g_modMsg;
-static const int APP_VERSION = 21; static int g_newApp = 0; static std::string g_appUrl;   // set when the PC has a newer headset app
+static const int APP_VERSION = 22; static int g_newApp = 0; static std::string g_appUrl;   // set when the PC has a newer headset app
 static int g_modPage = 0; static std::string g_storeGame;
 static std::atomic<int> g_uiDirty{1};
 struct Hap { int hand; float amp; float ms; };
@@ -250,13 +250,16 @@ static void micTick(bool want, double now) {   // called every frame; does real 
 // ============================================================ video decode
 static std::mutex g_cMx;   // codec + reader
 static AMediaCodec* g_codec = nullptr; static AImageReader* g_reader = nullptr;
+// A reader is never deleted while the frame on screen still belongs to it (that crashed the app on every game start):
+// it is retired here and freed by the render thread once that frame is released.
+static std::vector<AImageReader*> g_oldReaders;
 static int g_vw = 0, g_vh = 0; static bool g_waitKey = true; static std::atomic<double> g_lastOut{0}, g_lastIn{0};
 static std::mutex g_metaMx; static std::map<int64_t, std::vector<float>> g_meta;   // pts(us) -> render pose
 static std::atomic<bool> g_vSbs{false};
 static std::atomic<double> g_lastVideo{0};
 static void destroyCodec() {
     if (g_codec) { AMediaCodec_stop(g_codec); AMediaCodec_delete(g_codec); g_codec = nullptr; }
-    if (g_reader) { AImageReader_delete(g_reader); g_reader = nullptr; }
+    if (g_reader) { g_oldReaders.push_back(g_reader); g_reader = nullptr; }
 }
 static bool createCodec(int w, int h) {
     destroyCodec();
@@ -949,7 +952,15 @@ static void initGL() {
     uint32_t white = 0xffffffff; glGenTextures(1, &g_whiteTex); glBindTexture(GL_TEXTURE_2D, g_whiteTex); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &white);
 }
 static void latchVideo() {   // newest decoded frame -> external texture
-    std::lock_guard<std::mutex> l(g_cMx); if (!g_reader) return;
+    std::lock_guard<std::mutex> l(g_cMx);
+    if (!g_oldReaders.empty()) {
+        if (g_curEgl != EGL_NO_IMAGE_KHR) { p_destroyImage(g_dpy, g_curEgl); g_curEgl = EGL_NO_IMAGE_KHR; }
+        if (g_curImg) { AImage_delete(g_curImg); g_curImg = nullptr; }
+        g_haveFrame = false;
+        for (auto* r : g_oldReaders) AImageReader_delete(r);
+        g_oldReaders.clear();
+    }
+    if (!g_reader) return;
     AImage* img = nullptr; if (AImageReader_acquireLatestImage(g_reader, &img) != AMEDIA_OK || !img) return;
     AHardwareBuffer* hb = nullptr; AImage_getHardwareBuffer(img, &hb);
     EGLClientBuffer cb = hb && p_getClientBuf ? p_getClientBuf(hb) : nullptr;
