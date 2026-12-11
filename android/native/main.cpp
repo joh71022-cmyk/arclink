@@ -85,6 +85,7 @@ static std::atomic<bool> g_connected{false};
 static std::string g_pcName, g_pcIp;
 static std::mutex g_stMx;          // guards the fields below
 static std::string g_status = "Looking for your PC on Wi-Fi...";
+static std::string g_loadName; static int g_loadStage = 0; static double g_loadSince = 0;   // a game is starting on the PC
 static std::string g_verdict, g_preset = "auto", g_app;
 static bool g_gameActive = false;
 static float g_mbps = 0, g_fps = 0;
@@ -93,7 +94,7 @@ static std::vector<Game> g_games;
 struct Mod { std::string game, gameName, kind, id, name, desc; bool on; };
 static std::vector<Mod> g_mods;       // from the PC's mod store (mods and mod packs)
 static std::string g_modMsg;
-static const int APP_VERSION = 16; static int g_newApp = 0; static std::string g_appUrl;   // set when the PC has a newer headset app
+static const int APP_VERSION = 20; static int g_newApp = 0; static std::string g_appUrl;   // set when the PC has a newer headset app
 static int g_modPage = 0; static std::string g_storeGame;
 static std::atomic<int> g_uiDirty{1};
 struct Hap { int hand; float amp; float ms; };
@@ -369,6 +370,10 @@ static void handleJson(const std::string& s) {
     } else if (type == "set") {   // from the PC dashboard
         std::string k; double v = 0; jStr(s, "key", k); jNum(s, "v", v); int iv = (int)v;
         setFromPc(k, iv); g_uiDirty = 1;
+    } else if (type == "loading") {
+        std::string n; double st = 0; jStr(s, "name", n); jNum(s, "stage", st);
+        { std::lock_guard<std::mutex> l(g_stMx); if (n != g_loadName) g_loadSince = nowSec(); g_loadName = n; g_loadStage = (int)st; }
+        g_uiDirty = 1;
     } else if (type == "pong") {
         double t; if (jNum(s, "t", t)) g_pingMs = (float)((nowSec() - t) * 1000);
     } else if (type == "character") {
@@ -757,6 +762,29 @@ static void drawStatus(Canvas& c, double t) {
     std::fill(c.px.begin(), c.px.end(), 0); g_buttons.clear();
     gradRR(c, 0, 0, c.w, c.h, 44, rgba(13, 13, 13, 215), rgba(13, 13, 13, 215));
     strokeRR(c, 0, 0, c.w, c.h, 44, 2, 0x30FFFFFF);
+    if (!g_loadName.empty() && g_connected) {   // a game is starting: show which one, how far along, and how long it has taken
+        double el = nowSec() - g_loadSince; if (el < 0) el = 0;
+        textC(c, c.w / 2, 60, clip(g_loadName, c.w - 160, 2.0f), WHITE, 2.0f);
+        textC(c, c.w / 2, 150, "is starting on your PC", DIMT, 0.95f);
+        const char* ln[3] = {"Game starts", "Game connects", "First picture"};
+        int sx = 140, sw = (c.w - 280) / 3, stg = g_loadStage < 0 ? 0 : g_loadStage > 2 ? 2 : g_loadStage;
+        for (int i = 0; i < 3; i++) {
+            int cx = sx + i * sw + sw / 2, cy = 250;
+            if (i < 2) fillRR(c, cx + 34, cy + 22, sw - 68, 6, 3, i < stg ? accentUI() : 0x30FFFFFF);
+            bool done = i < stg, cur = i == stg; float pulse = cur ? 0.6f + 0.4f * sinf((float)t * 5) : 1.f;
+            fillRR(c, cx - 26, cy, 52, 52, 26, done ? accentUI() : cur ? withA(accentUI(), (int)(255 * pulse)) : 0x30FFFFFF);
+            textC(c, cx, cy + 6, done ? "OK" : std::to_string(i + 1), WHITE, done ? 0.75f : 0.9f);
+            textC(c, cx, cy + 70, ln[i], done || cur ? WHITE : DIMT, 0.8f);
+        }
+        fillRR(c, 140, 400, c.w - 280, 10, 5, 0x22FFFFFF);
+        float ph = fmodf((float)t * 0.6f, 1.f); int bx = 140 + (int)((c.w - 280 - 200) * (0.5f - 0.5f * cosf(ph * 6.2832f)));
+        fillRR(c, bx, 400, 200, 10, 5, accentUI());
+        char sec[64]; snprintf(sec, sizeof sec, "%d s", (int)el);
+        textC(c, c.w / 2, 440, sec, WHITE, 0.9f);
+        const char* tips[3] = {"The first start after an update can take a minute.", "Hold the menu button to recenter.", "Games hear you by themselves while ArcLink runs."};
+        textC(c, c.w / 2, 486, el > 60 ? "Still loading. Check the PC if nothing changes soon." : tips[((int)(el / 8)) % 3], DIMT, 0.8f);
+        return;
+    }
     textC(c, c.w / 2, 50, "ArcLink", WHITE, 2.0f);
     textC(c, c.w / 2, 140, "Your PC, in VR", DIMT, 0.95f);
     int step = !g_connected ? (g_status.rfind("Connecting", 0) == 0 ? 1 : 0) : 2;

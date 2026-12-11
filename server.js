@@ -254,7 +254,14 @@ function keepOpenComposite() {
     j.runtime = [oc]; fs.writeFileSync(vrp, JSON.stringify(j, null, 2)); console.log('  SteamVR had taken over SteamVR-only games again - switched them back to ArcLink');
   } catch {}
 }
+let loadTimer = null, lastLoad = '';
+function setLoading(name, stage) {
+  if (name) lastLoad = name;   // the headset shows a loading screen for the game while it starts
+  clearTimeout(loadTimer); if (name) loadTimer = setTimeout(() => setLoading('', 0), 180000);
+  for (const c of clients.values()) if (c.ws.isNative) send(c.ws, { type: 'loading', name, stage });
+}
 async function launchGame(g) {
+  setLoading(g.name, 0);
   keepOpenComposite();
   await ensureSteam();
   const exe = gameExe(g);
@@ -353,6 +360,7 @@ function setXr(active, app) {
   xr = { active, app };
   try { os.setPriority(active ? os.constants.priority.PRIORITY_HIGH : os.constants.priority.PRIORITY_NORMAL); } catch {}   // relay keeps up while a game is running
   console.log(active ? `  Game started: ${app}` : '  Game stopped');
+  if (!active) setLoading('', 0);
   const m = { type: 'xr', ...xr };
   send(host, m); for (const c of clients.values()) send(c.ws, m);
   ensureDesktop();   // games stream themselves; the desktop streamer steps aside
@@ -518,6 +526,7 @@ net.createServer(sock => {
       if (encoder && encoder !== sock) encoder.destroy();
       sock.kind = kind; encoder = sock; console.log(`  Direct video: ${kind === 'G' ? 'game' : 'desktop'} encoder connected`);
       for (const c of clients.values()) c.waitKey = true; setTimeout(() => encoderCmd('K'), 50);
+      if (kind === 'G') { setLoading(lastLoad || 'Game', 1); setTimeout(() => setLoading('', 0), 2500); }
       setBitrate(vBitrate); sendEncoderSettings();
       if (!d.length) return;
     }
@@ -721,7 +730,7 @@ function handleConn(ws, ip) {
         if (ws.isNative) { send(ws, { type: 'character', value: character }); autoSetup(); }
         clients.set(id, { ws, udpPort: Number(m.udp) || 0, name: m.name || `Device ${id}`, ua: m.ua || '', ip, device: m.device || 'vr', caps: m.caps || {}, local: ip === '127.0.0.1' || ip === '::1' || lanIPs().includes(ip) });
         // A viewer running on this PC must stay silent, or its sound gets recorded and sent again (echo loop).
-        send(ws, { type: 'welcome', appv: APP_VERSION, appurl: `http://${lanIPs()[0] || ''}${installPort === 80 ? '' : ':' + installPort}/ArcLink.apk`, id, pc: os.hostname(), hostOnline: !!host, xr, local: ip === '127.0.0.1' || ip === '::1' || lanIPs().includes(ip) });
+        send(ws, { type: 'welcome', appv: (() => { try { return parseInt(JSON.parse(fs.readFileSync(path.join(__dirname, 'public', 'downloads', 'info.json'), 'utf8')).apk) || 0; } catch { return 0; } })(), appurl: `http://${lanIPs()[0] || ''}${installPort === 80 ? '' : ':' + installPort}/ArcLink.apk`, id, pc: os.hostname(), hostOnline: !!host, xr, local: ip === '127.0.0.1' || ip === '::1' || lanIPs().includes(ip) });
         pushRoster(); if (!ws.isNative) send(host, { type: 'join', id });   // the Quest app gets its video directly, so the dashboard needn't open a browser video link to it
       } else if (role === 'pose') poseListeners.add(ws);
       return;

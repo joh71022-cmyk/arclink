@@ -664,11 +664,16 @@ static XrResult XRAPI_CALL rtWaitFrame(XrSession h, const XrFrameWaitInfo*, XrFr
     auto* s = H<Session>(HV(h)); if (!s->running) return XR_ERROR_SESSION_NOT_RUNNING;
     static int wf = 0; if (wf++ < 3) LOG("xrWaitFrame #%d", wf);
     XrTime now = nowNs();
-    if (s->nextFrame == 0 || now - s->nextFrame > s->period * 4) s->nextFrame = now;
+    // A late frame never triggers a burst of catch-up frames: that shows as a judder. Restart the schedule from now instead.
+    if (s->nextFrame == 0 || now - s->nextFrame > s->period) s->nextFrame = now;
     // Pace the game to the stream rate; sleeping (not spinning) frees the CPU/GPU on a laptop.
+    static HANDLE hr = CreateWaitableTimerExW(nullptr, nullptr, 0x2 /*CREATE_WAITABLE_TIMER_HIGH_RESOLUTION*/, TIMER_ALL_ACCESS);
     while (now < s->nextFrame) {
-        int64_t ms = (s->nextFrame - now) / 1000000;
-        if (ms > 1) Sleep((DWORD)(ms - 1)); else std::this_thread::yield();
+        int64_t left = s->nextFrame - now;
+        if (hr && left > 1500000) {   // high-resolution timer wakes within ~0.5 ms; Sleep() can overshoot by a whole tick
+            LARGE_INTEGER due; due.QuadPart = -((left - 1000000) / 100);
+            if (SetWaitableTimer(hr, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(hr, 50);
+        } else if (left > 2000000) Sleep((DWORD)(left / 1000000 - 1)); else std::this_thread::yield();
         now = nowNs();
     }
     s->nextFrame += s->period;
