@@ -764,6 +764,7 @@ function handleConn(ws, ip) {
       // Browsers hide LAN IPs behind mDNS (.local) names that headsets often can't resolve: swap in the real IP.
       for (const hip of pickHostIP(c.ip)) send(c.ws, { ...fixMdns(m, hip), from: 'host' });
     } else if (role === 'client') {
+      if (m.type === 'crashlog') { try { fs.writeFileSync(path.join(os.tmpdir(), 'quest_crash.log'), String(m.text || '')); console.log('  Headset app log saved: ' + path.join(os.tmpdir(), 'quest_crash.log')); } catch {} return; }
       if (m.type === 'pose') { onPose(id, clients.get(id), m); return; }
       if (m.type === 'device') { clients.get(id).device = m.device; pushRoster(); return; }
       if (m.type === 'capture') { autoCapture(); return; }

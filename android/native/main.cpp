@@ -94,7 +94,7 @@ static std::vector<Game> g_games;
 struct Mod { std::string game, gameName, kind, id, name, desc; bool on; };
 static std::vector<Mod> g_mods;       // from the PC's mod store (mods and mod packs)
 static std::string g_modMsg;
-static const int APP_VERSION = 22; static int g_newApp = 0; static std::string g_appUrl;   // set when the PC has a newer headset app
+static const int APP_VERSION = 23; static int g_newApp = 0; static std::string g_appUrl;   // set when the PC has a newer headset app
 static int g_modPage = 0; static std::string g_storeGame;
 static std::atomic<int> g_uiDirty{1};
 struct Hap { int hand; float amp; float ms; };
@@ -116,6 +116,18 @@ static void sendFrame(char kind, const std::string& body) {
     }
 }
 static void sendJson(const std::string& j) { sendFrame('J', j); }
+static std::string jsonEsc(const std::string& in) { std::string o; for (unsigned char c : in) { if (c == '"' || c == '\\') { o += '\\'; o += (char)c; } else if (c == '\n') o += "\\n"; else if (c >= 32 && c < 127) o += (char)c; } return o; }
+// Send this app's last crash report (and recent own log) to the PC, which saves it to quest_crash.log.
+static void sendCrashLog() {
+    static bool done = false; if (done) return; done = true;
+    std::string out;
+    for (const char* cmd : {"logcat -d -b crash -t 300 2>/dev/null", "logcat -d -t 400 ArcLink:V AndroidRuntime:E DEBUG:V libc:E *:S 2>/dev/null"}) {
+        FILE* f = popen(cmd, "r"); if (!f) continue; char buf[1024]; out += std::string("=== ") + cmd + "\n";
+        while (fgets(buf, sizeof buf, f) && out.size() < 120000) out += buf;
+        pclose(f);
+    }
+    sendJson("{\"type\":\"crashlog\",\"text\":\"" + jsonEsc(out) + "\"}");
+}
 
 // --- tiny JSON field readers (the server's messages are flat and trusted to be well-formed) ---
 static bool jStr(const std::string& s, const char* key, std::string& out, size_t from = 0) {
@@ -474,7 +486,7 @@ static void netThread() {
         { std::lock_guard<std::mutex> l(g_sendMx); g_sock = s; }
         { std::lock_guard<std::mutex> l(g_stMx); g_pcName = name; g_pcIp = ip; g_status = "Connected to " + name; g_uiDirty = 1; }
         g_connected = true; LOG("connected to %s", ip.c_str());
-        sendJson("{\"type\":\"hello\",\"role\":\"client\",\"name\":\"Quest (ArcLink app)\",\"device\":\"vr\",\"ua\":\"ArcLink native\",\"caps\":{\"H264\":\"hw\"},\"udp\":" + std::to_string(g_udpPort.load()) + "}");
+        sendJson("{\"type\":\"hello\",\"role\":\"client\",\"name\":\"Quest (ArcLink app)\",\"device\":\"vr\",\"ua\":\"ArcLink native\",\"caps\":{\"H264\":\"hw\"},\"udp\":" + std::to_string(g_udpPort.load()) + "}"); sendCrashLog();
         sendJson("{\"type\":\"wantvideo\",\"on\":true}");
         sendJson("{\"type\":\"games\"}");
         g_udpOk = false; g_poseUdp = false; { std::lock_guard<std::mutex> l(g_cMx); g_waitKey = true; }
@@ -1432,9 +1444,13 @@ void android_main(android_app* app) {
     { std::lock_guard<std::mutex> l(g_sendMx); if (g_sock >= 0) shutdown(g_sock, SHUT_RDWR); }
     net.join(); out.join(); uv.join();
     { std::lock_guard<std::mutex> l(g_cMx); destroyCodec(); }
-    if (g_aStream) { AAudioStream_requestStop(g_aStream); AAudioStream_close(g_aStream); }
+    if (g_aStream) { AAudioStream_requestStop(g_aStream); AAudioStream_close(g_aStream); g_aStream = nullptr; }
     if (g_running) xrRequestExitSession(g_sess);
     xrDestroySession(g_sess); xrDestroyInstance(g_inst);
     app->activity->vm->DetachCurrentThread();
     ANativeActivity_finish(app->activity);
+    // Android may start android_main again in this same process; all the statics above (quit flag, sockets,
+    // decoder, GL images from the old display) would be stale and crash or hang it. End the process instead,
+    // so the next launch always starts clean.
+    LOG("app closed cleanly"); _exit(0);
 }
