@@ -516,8 +516,8 @@ setInterval(async () => {
   $('stDev').textContent=roster.length; $('stFps').textContent=peers.size?Math.round(fps):'–';
   $('stBr').textContent=peers.size?(tot/1000).toFixed(1):'–'; $('stEnc').textContent=enc;
   const ps=[...peers.values()].filter(p=>p.auto);
-  if (vstat && vstat.source) { $('autoInfo').innerHTML = `<b style="color:var(--b)">${vstat.source}</b> · Arc hardware H.264 · ${(vstat.bitrate/1e6).toFixed(0)} Mbps · ${vstat.fps} fps · ${vstat.viewers} watching<br><span class="hint">Auto lowers the bitrate the moment a headset's Wi-Fi falls behind, then creeps back up.</span>`; $('stFps').textContent=vstat.fps; $('stBr').textContent=(vstat.bitrate/1e6).toFixed(0); $('stEnc').textContent='H.264 · HW'; }
-  else $('autoInfo').innerHTML = !isAuto() ? '' : ps.length ? ps.map(p=>`${p.codec||p.want} ${p.hw?'<b style="color:var(--b)">HW encode</b>':'software encode'}${p.cs&&p.cs.hw?' · <b style="color:var(--b)">HW decode</b>':''} · ${p.auto.br.toFixed(0)} Mbps · ${Math.round(100/p.auto.scale)}% res · headset ${p.cs&&p.cs.fps?Math.round(p.cs.fps):'–'} fps · ${p.auto.note}`).join('<br>')
+  if (vstat && vstat.source) { $('autoInfo').innerHTML = `<b style="color:var(--b)">${esc(vstat.source)}</b> · Arc hardware H.264 · ${(vstat.bitrate/1e6).toFixed(0)} Mbps · ${vstat.fps} fps · ${vstat.viewers} watching<br><span class="hint">Auto lowers the bitrate the moment a headset's Wi-Fi falls behind, then creeps back up.</span>`; $('stFps').textContent=vstat.fps; $('stBr').textContent=(vstat.bitrate/1e6).toFixed(0); $('stEnc').textContent='H.264 · HW'; }
+  else $('autoInfo').innerHTML = !isAuto() ? '' : ps.length ? ps.map(p=>`${esc(p.codec||p.want)} ${p.hw?'<b style="color:var(--b)">HW encode</b>':'software encode'}${p.cs&&p.cs.hw?' · <b style="color:var(--b)">HW decode</b>':''} · ${p.auto.br.toFixed(0)} Mbps · ${Math.round(100/p.auto.scale)}% res · headset ${p.cs&&p.cs.fps?Math.round(p.cs.fps):'–'} fps · ${esc(p.auto.note)}`).join('<br>')
     : 'Auto is on. It tunes itself once a headset is streaming.';
   renderDevs();
 }, 1000);
