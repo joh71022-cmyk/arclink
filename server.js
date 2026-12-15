@@ -78,8 +78,10 @@ function handler(req, res) {
     if (g) launchGame(g);
     res.writeHead(g ? 200 : 404); return res.end();
   }
-  const file = path.normalize(path.join(PUB, url));
-  if (!file.startsWith(PUB)) { res.writeHead(403); return res.end(); }
+  const publicRoot = path.resolve(PUB);
+  const file = path.resolve(publicRoot, `.${url}`);
+  const relative = path.relative(publicRoot, file);
+  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) { res.writeHead(403); return res.end(); }
   fs.stat(file, (err, st) => {   // streamed in pieces, so a 40 MB download doesn't stall the video relay
     if (err || !st.isFile()) { res.writeHead(404); return res.end('Not found'); }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': 'no-store' });
